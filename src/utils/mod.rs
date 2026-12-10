@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+pub(crate) mod checks;
 pub(crate) mod codec;
 pub(crate) mod helpers;
 pub(crate) mod io_util;

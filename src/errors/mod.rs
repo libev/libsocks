@@ -15,5 +15,7 @@
  */
 
 mod decoder_error;
+mod socket_connect_error;
 
 pub use decoder_error::DecoderError;
+pub use socket_connect_error::SocketConnectError;

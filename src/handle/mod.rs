@@ -14,5 +14,12 @@
  * limitations under the License.
  */
 
+mod socks4_send_handler;
+mod socks5_send_handler;
+mod socks_message_handler;
+
 pub use crate::utils::codec::socks_message_decoder::handle as decode;
 pub use crate::utils::codec::socks_message_encoder::handle as encode;
+pub(crate) use socks_message_handler::SocksMessageHandler;
+pub use socks4_send_handler::Socks4SendHandler;
+pub use socks5_send_handler::Socks5SendHandler;

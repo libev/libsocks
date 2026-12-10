@@ -10,4 +10,5 @@ keywords = ["network", "socks", "socks5", "proxy", "codec"]
 categories = ["network-programming", "asynchronous"]
 
 [dependencies]
+libev = "0.9.3"
 bytes = "1.12.1"
