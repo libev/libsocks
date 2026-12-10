@@ -453,3 +453,39 @@ fn socks4_rejected() {
     );
     assert_eq!(seen[1], "disconnect");
 }
+
+#[test]
+fn socks4_identd_auth_failure() {
+    let request = b"\x04\x01\x00\x50\x7f\x00\x00\x01ada\x00";
+    let proxy = proxy(
+        script(&[(request, b"\x00\x5d\x00\x00\x00\x00\x00\x00")]),
+        false,
+    );
+    let handler = Socks4SendHandler::new(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80))
+        .set_username("ada")
+        .unwrap();
+    let seen = connect(handler, proxy);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen[0].starts_with("failed socks4, username, 127.0.0.1:"),
+        "{seen:?}"
+    );
+    assert!(
+        seen[0].ends_with(" => 127.0.0.1:80, status: IDENTD_AUTH_FAILURE(93)"),
+        "{seen:?}"
+    );
+    assert_eq!(seen[1], "disconnect");
+}
+
+#[test]
+fn socks4_timeout() {
+    // The server reads the request and never answers it
+    let request = b"\x04\x01\x00\x50\x7f\x00\x00\x01\x00";
+    let proxy = proxy(script(&[(request, b"")]), false);
+    let handler = Socks4SendHandler::new(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80))
+        .set_timeout(Duration::from_millis(300));
+    let seen = connect(handler, proxy);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].ends_with(" => 127.0.0.1:80, timeout"), "{seen:?}");
+    assert_eq!(seen[1], "disconnect");
+}
