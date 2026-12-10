@@ -1,0 +1,87 @@
+/*
+ * Copyright 2026 Ada Morgan, John Regan and the libev-socks contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+use super::helpers::invalid;
+use crate::entities::{AddressType, SocksAddress};
+use crate::errors::DecoderError;
+use crate::utils::codec::MAX_FIELD_LENGTH;
+use crate::utils::codec::socks_message_decoder::ReadError;
+use bytes::{Buf, BufMut, BytesMut};
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+pub(crate) fn take<'a>(input: &mut &'a [u8], length: usize) -> Result<&'a [u8], ReadError> {
+    let (bytes, rest) = input
+        .split_at_checked(length)
+        .ok_or(ReadError::Incomplete)?;
+    *input = rest;
+    Ok(bytes)
+}
+
+pub(crate) fn check_version(
+    input: &mut &[u8],
+    expected: u8,
+    name: &'static str,
+) -> Result<(), ReadError> {
+    match input.try_get_u8()? {
+        version if version == expected => Ok(()),
+        version => Err(DecoderError::UnsupportedVersion { name, version }.into()),
+    }
+}
+
+fn string(input: &mut &[u8], length: usize, field: &str) -> Result<String, ReadError> {
+    String::from_utf8(take(input, length)?.to_vec()).map_err(|_| {
+        DecoderError::InvalidValue {
+            message: format!("{field} must be valid UTF-8"),
+        }
+        .into()
+    })
+}
+
+pub(crate) fn prefixed_string(input: &mut &[u8], field: &str) -> Result<String, ReadError> {
+    let length = input.try_get_u8()? as usize;
+    string(input, length, field)
+}
+
+pub(crate) fn address(input: &mut &[u8]) -> Result<SocksAddress, ReadError> {
+    match AddressType::from_code(input.try_get_u8()?) {
+        AddressType::Ipv4 => Ok(SocksAddress::Ipv4(Ipv4Addr::from(input.try_get_u32()?))),
+        AddressType::Host => Ok(SocksAddress::Host(prefixed_string(input, "address")?)),
+        AddressType::Ipv6 => Ok(SocksAddress::Ipv6(Ipv6Addr::from(input.try_get_u128()?))),
+        kind => Err(DecoderError::UnsupportedAddressType { code: kind.code() }.into()),
+    }
+}
+
+pub(crate) fn put_prefixed(out: &mut BytesMut, field: &str, bytes: &[u8]) -> io::Result<()> {
+    let length = u8::try_from(bytes.len()).map_err(|_| {
+        invalid(format!(
+            "{field} may not be longer than {MAX_FIELD_LENGTH} bytes"
+        ))
+    })?;
+    out.put_u8(length);
+    out.put_slice(bytes);
+    Ok(())
+}
+
+pub(crate) fn put_address(out: &mut BytesMut, address: &SocksAddress) -> io::Result<()> {
+    out.put_u8(address.kind().code());
+    match address {
+        SocksAddress::Ipv4(ip) => out.put_slice(&ip.octets()),
+        SocksAddress::Host(host) => put_prefixed(out, "address", host.as_bytes())?,
+        SocksAddress::Ipv6(ip) => out.put_slice(&ip.octets()),
+    }
+    Ok(())
+}

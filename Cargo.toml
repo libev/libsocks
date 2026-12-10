@@ -1,0 +1,13 @@
+[package]
+name = "libev-socks"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+description = "A collection of SOCKS extensions for libev that make use with proxies easier"
+license = "Apache-2.0"
+repository = "https://github.com/libev/libsocks"
+keywords = ["network", "socks", "socks5", "proxy", "codec"]
+categories = ["network-programming", "asynchronous"]
+
+[dependencies]
+bytes = "1.12.1"
