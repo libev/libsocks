@@ -511,7 +511,7 @@ fn socks4_is_refused_when_there_has_to_be_a_password() {
 #[test]
 fn authentication() {
     let handler = SocksReceiveHandler::new()
-        .set_authentication(|username, password| username == "ada" && password.len() == 2);
+        .set_authentication(|username, password| username == b"ada" && password.len() == 2);
     let (manager, proxy) = start(handler);
     let destination = echo();
 

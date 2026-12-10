@@ -19,7 +19,7 @@ use crate::interactions::ConnectNode;
 use crate::interactions::{Authentication, Secret, authentication};
 use crate::requests::socket_client::{Channel, SocketClient};
 use crate::requests::{Socks5ResponseStatus, SocksCommandType, SocksMessage};
-use crate::utils::checks::{check_ascii, not_longer};
+use crate::utils::checks::not_longer;
 use bytes::BytesMut;
 use libev::hooks::{EventListener, ListenerAdapter};
 use std::io;
@@ -65,24 +65,28 @@ impl Socks5SendHandler {
     }
 
     /// Sets the username and the password that are sent to the server, with username-password authentication.
-    /// Empty values count as none. Replaces the token of [`set_token`](Self::set_token).
+    /// They may hold any bytes. Both empty count as none. Replaces the token of [`set_token`](Self::set_token).
     ///
     /// # Errors
     ///
-    /// Returns an error if the username or the password is not ASCII, or longer than 255 bytes.
+    /// Returns an error if only one of the username and the password is empty, or if one is longer than 255 bytes.
     pub fn set_password(
         mut self,
-        username: impl Into<String>,
-        password: impl Into<String>,
+        username: impl Into<Vec<u8>>,
+        password: impl Into<Vec<u8>>,
     ) -> io::Result<Self> {
         let (username, password) = (username.into(), password.into());
-        check_ascii("username", &username)?;
-        check_ascii("password", &password)?;
         not_longer("username", username.len())?;
         not_longer("password", password.len())?;
+        // RFC 1929 has from 1 to 255 bytes in each
+        if username.is_empty() != password.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "username and password may not be empty",
+            ));
+        }
         let node = self.client.node_mut();
-        node.username = Some(username).filter(|username| !username.is_empty());
-        node.password = Some(password).filter(|password| !password.is_empty());
+        node.credentials = Some((username, password)).filter(|(username, _)| !username.is_empty());
         node.token = None;
         Ok(self)
     }
@@ -114,8 +118,7 @@ impl Socks5SendHandler {
         }
         not_longer("token", token.len())?;
         let node = self.client.node_mut();
-        node.username = None;
-        node.password = None;
+        node.credentials = None;
         node.token = Some((method, token));
         Ok(self)
     }
@@ -151,13 +154,21 @@ impl Socks5SendHandler {
     }
 
     /// Returns the username, or `None` if none is set.
-    pub fn username(&self) -> Option<&str> {
-        self.client.node().username.as_deref()
+    pub fn username(&self) -> Option<&[u8]> {
+        self.client
+            .node()
+            .credentials
+            .as_ref()
+            .map(|(username, _)| username.as_slice())
     }
 
     /// Returns the password, or `None` if none is set.
-    pub fn password(&self) -> Option<&str> {
-        self.client.node().password.as_deref()
+    pub fn password(&self) -> Option<&[u8]> {
+        self.client
+            .node()
+            .credentials
+            .as_ref()
+            .map(|(_, password)| password.as_slice())
     }
 }
 
@@ -187,18 +198,17 @@ impl ListenerAdapter<BytesMut, BytesMut> for Socks5SendHandler {
 
 #[derive(Clone, Debug, Default)]
 struct Socks5ConnectNode {
-    username: Option<String>,
-    password: Option<String>,
+    credentials: Option<(Vec<u8>, Vec<u8>)>,
     token: Option<(Authentication, Vec<u8>)>,
     done: bool,
 }
 
 impl Socks5ConnectNode {
     fn method(&self) -> Authentication {
-        match &self.token {
-            Some((method, _)) => *method,
-            None if self.username.is_none() && self.password.is_none() => Authentication::Missing,
-            None => Authentication::Password,
+        match (&self.token, &self.credentials) {
+            (Some((method, _)), _) => *method,
+            (None, Some(_)) => Authentication::Password,
+            (None, None) => Authentication::Missing,
         }
     }
 
@@ -267,17 +277,19 @@ fn initial_response(
         return Ok(Socks5ConnectNode::command_request(destination));
     }
     // The server may only choose one of the methods that were sent
-    if method != node.method() {
-        return Err(format!("unexpected method: {method}"));
-    }
-    match &node.token {
-        Some((_, token)) => Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
-            token: Secret::new(token.clone()),
-        })),
-        None => Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
-            username: node.username.clone().unwrap_or_default(),
-            password: Secret::new(node.password.clone().unwrap_or_default()),
-        })),
+    match (&node.credentials, &node.token) {
+        (Some((username, password)), _) if method == Authentication::Password => {
+            Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
+                username: username.clone(),
+                password: Secret::new(password.clone()),
+            }))
+        }
+        (_, Some((private, token))) if method == *private => {
+            Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
+                token: Secret::new(token.clone()),
+            }))
+        }
+        _ => Err(format!("unexpected method: {method}")),
     }
 }
 
@@ -382,19 +394,16 @@ mod tests {
         assert_eq!(error, "status: HOST_UNREACHABLE(4)");
     }
 
+    // RFC 1929 allows any bytes
     #[test]
-    fn set_password_is_ascii() {
-        let error = Socks5SendHandler::host("example.com", 80)
+    fn set_password_takes_any_bytes() {
+        let handler = Socks5SendHandler::host("example.com", 80)
             .unwrap()
-            .set_password("ada", "pässword")
-            .err()
+            .set_password("ünï", vec![0, 0xff])
             .unwrap();
-        assert_eq!(error.to_string(), "password must be ASCII");
-        assert!(
-            Socks5SendHandler::host("example.com", 80)
-                .unwrap()
-                .set_password("ünï", "pw")
-                .is_err()
+        assert_eq!(
+            (handler.username(), handler.password()),
+            (Some("ünï".as_bytes()), Some(&[0, 0xff][..]))
         );
     }
 
@@ -410,7 +419,7 @@ mod tests {
                 handler.password(),
                 handler.authentication()
             ),
-            (Some("ada"), Some("pw"), "password")
+            (Some(&b"ada"[..]), Some(&b"pw"[..]), "password")
         );
         let mut node = handler.client.node().clone();
         assert_eq!(
@@ -420,8 +429,8 @@ mod tests {
             }
         );
         let request = SocksMessage::Socks5PasswordAuthRequest {
-            username: String::from("ada"),
-            password: Secret::new(String::from("pw")),
+            username: b"ada".to_vec(),
+            password: Secret::new(b"pw".to_vec()),
         };
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Password)),
@@ -453,6 +462,7 @@ mod tests {
         );
     }
 
+    // RFC 1929 has from 1 to 255 bytes in each
     #[test]
     fn empty_credentials_count_as_missing() {
         let handler = Socks5SendHandler::host("example.com", 80)
@@ -467,20 +477,18 @@ mod tests {
             ),
             (None, None, "none")
         );
-        let handler = Socks5SendHandler::host("example.com", 80)
+        let error = Socks5SendHandler::host("example.com", 80)
             .unwrap()
             .set_password("ada", "")
+            .err()
             .unwrap();
-        let request = SocksMessage::Socks5PasswordAuthRequest {
-            username: String::from("ada"),
-            password: Secret::new(String::new()),
-        };
-        let next = handler
-            .client
-            .node()
-            .clone()
-            .handle_response(&destination(), initial(Authentication::Password));
-        assert_eq!(next, Ok(Some(request)));
+        assert_eq!(error.to_string(), "username and password may not be empty");
+        assert!(
+            Socks5SendHandler::host("example.com", 80)
+                .unwrap()
+                .set_password("", "pw")
+                .is_err()
+        );
     }
 
     #[test]
@@ -522,8 +530,8 @@ mod tests {
     #[test]
     fn invalid_arguments() {
         let handler = || Socks5SendHandler::new(SocketAddr::from((Ipv4Addr::LOCALHOST, 80)));
-        assert!(handler().set_password("a".repeat(256), "").is_err());
-        assert!(handler().set_password("", "a".repeat(256)).is_err());
+        assert!(handler().set_password("a".repeat(256), "a").is_err());
+        assert!(handler().set_password("a", "a".repeat(256)).is_err());
         assert!(
             handler()
                 .set_password("a".repeat(255), "a".repeat(255))

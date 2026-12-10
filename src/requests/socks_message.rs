@@ -58,9 +58,9 @@ pub enum SocksMessage {
     /// [section 2 of RFC 1929](https://www.rfc-editor.org/rfc/rfc1929#section-2).
     Socks5PasswordAuthRequest {
         /// The username of this request.
-        username: String,
+        username: Vec<u8>,
         /// The password of this request.
-        password: Secret<String>,
+        password: Secret<Vec<u8>>,
     },
     /// A SOCKS5 subnegotiation response for username-password authentication, as defined in
     /// [section 2 of RFC 1929](https://www.rfc-editor.org/rfc/rfc1929#section-2).

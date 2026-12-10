@@ -18,9 +18,7 @@ use crate::entities::*;
 use crate::errors::DecoderError;
 use crate::interactions::*;
 use crate::requests::*;
-use crate::utils::io_util::{
-    address, c_string, check_version, host_address, prefixed_string, take,
-};
+use crate::utils::io_util::{address, c_string, check_version, host_address, take};
 use bytes::{Buf, TryGetError};
 use std::net::Ipv4Addr;
 
@@ -162,9 +160,21 @@ fn socks5_initial_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError>
 
 fn socks5_password_auth_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
-    let username = prefixed_string(input, "username")?;
-    let password = Secret::new(prefixed_string(input, "password")?);
+    let username = credential(input, "username")?;
+    let password = Secret::new(credential(input, "password")?);
     Ok(SocksMessage::Socks5PasswordAuthRequest { username, password })
+}
+
+// RFC 1929 allows any bytes, from 1 to 255 of them
+fn credential(input: &mut &[u8], field: &str) -> Result<Vec<u8>, ReadError> {
+    let length = input.try_get_u8()? as usize;
+    if length == 0 {
+        return Err(DecoderError::InvalidValue {
+            message: format!("{field} may not be empty"),
+        }
+        .into());
+    }
+    Ok(take(input, length)?.to_vec())
 }
 
 fn socks5_password_auth_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
