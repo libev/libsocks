@@ -263,25 +263,21 @@ fn initial_response(
     method: Authentication,
     destination: &Destination,
 ) -> Result<Option<SocksMessage>, String> {
-    let asked = node.method();
-    if method != Authentication::Missing && method != asked && !method.is_private() {
-        // The server did not allow unauthenticated access nor accept the requested authentication scheme
-        Err(format!("unexpected method: {method}"))
-    } else if method == Authentication::Missing {
-        Ok(Socks5ConnectNode::command_request(destination))
-    } else if method == Authentication::Password {
-        // In case of password authentication, send an authentication request
-        Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
+    if method == Authentication::Missing {
+        return Ok(Socks5ConnectNode::command_request(destination));
+    }
+    // The server may only choose one of the methods that were sent
+    if method != node.method() {
+        return Err(format!("unexpected method: {method}"));
+    }
+    match &node.token {
+        Some((_, token)) => Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
+            token: Secret::new(token.clone()),
+        })),
+        None => Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
             username: node.username.clone().unwrap_or_default(),
             password: Secret::new(node.password.clone().unwrap_or_default()),
-        }))
-    } else {
-        match &node.token {
-            Some((_, token)) => Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
-                token: Secret::new(token.clone()),
-            })),
-            None => Err(format!("unexpected method: {method}")),
-        }
+        })),
     }
 }
 
@@ -431,6 +427,11 @@ mod tests {
             node.handle_response(&destination(), initial(Authentication::Password)),
             Ok(Some(request))
         );
+        // A method that was not sent
+        let error = node
+            .handle_response(&destination(), initial(Authentication::Private(0x80)))
+            .unwrap_err();
+        assert_eq!(error, "unexpected method: PRIVATE_128(128)");
         // The server may allow unauthenticated access after all
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Missing)),
@@ -504,6 +505,11 @@ mod tests {
             node.handle_response(&destination(), initial(method)),
             Ok(Some(request))
         );
+        // Another private method, which was not sent
+        let error = node
+            .handle_response(&destination(), initial(Authentication::Private(0x81)))
+            .unwrap_err();
+        assert_eq!(error, "unexpected method: PRIVATE_129(129)");
         let failure = SocksMessage::Socks5PrivateAuthResponse {
             status: authentication::Status::Failure,
         };
