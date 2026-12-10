@@ -16,6 +16,7 @@
 
 mod connection_status;
 pub(crate) mod socket_client;
+pub(crate) mod socket_connection;
 mod socks4_response_status;
 mod socks5_response_status;
 mod socks_command_type;

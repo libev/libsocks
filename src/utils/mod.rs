@@ -16,5 +16,6 @@
 
 pub(crate) mod checks;
 pub(crate) mod codec;
+pub(crate) mod config;
 pub(crate) mod helpers;
 pub(crate) mod io_util;

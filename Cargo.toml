@@ -12,3 +12,6 @@ categories = ["network-programming", "asynchronous"]
 [dependencies]
 libev = "0.9.3"
 bytes = "1.12.1"
+libudp = "0.6.2"
+libudp-dns = "0.8.2"
+log = "0.4.35"
