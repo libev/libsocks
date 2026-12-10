@@ -49,8 +49,9 @@ pub(crate) struct SocketClient<N> {
     // The response to the last request that was sent
     expected: Option<ConnectionStatus>,
     pending: Vec<BytesMut>,
-    // Shared with the timer of the channel. Every channel gets its own copy of the handler, so it is replaced in `on_ready`
+    // Shared with the timer of the channel. Every channel gets its own copy of the handler, so these are replaced in `on_ready`
     done: Arc<AtomicBool>,
+    timed_out: Arc<AtomicBool>,
 }
 
 impl<N: ConnectNode> SocketClient<N> {
@@ -64,6 +65,7 @@ impl<N: ConnectNode> SocketClient<N> {
             expected: None,
             pending: Vec::new(),
             done: Arc::default(),
+            timed_out: Arc::default(),
         }
     }
 
@@ -91,11 +93,13 @@ impl<N: ConnectNode> SocketClient<N> {
         self.status = Status::Connecting;
         self.handler = SocksMessageHandler::default();
         self.done = Arc::default();
+        self.timed_out = Arc::default();
         if !self.timeout.is_zero() {
-            let done = Arc::clone(&self.done);
+            let (done, timed_out) = (Arc::clone(&self.done), Arc::clone(&self.timed_out));
             let thread_channel = channel.thread_channel().clone();
             let timer = move || {
                 if !done.load(Ordering::Acquire) {
+                    timed_out.store(true, Ordering::Release);
                     thread_channel.close().ok();
                 }
             };
@@ -141,13 +145,24 @@ impl<N: ConnectNode> SocketClient<N> {
             match next {
                 Ok(_) if self.node.is_done() => self.on_success(channel),
                 Ok(Some(request)) => self.send(channel, request),
-                Ok(None) => self.on_failure(channel, "the handshake stopped before it was done"),
-                Err(reason) => self.on_failure(channel, &reason),
+                Ok(None) => {
+                    self.on_failure(channel, "the handshake stopped before it was done", true)
+                }
+                Err(reason) => self.on_failure(channel, &reason, true),
             }
         }
     }
 
     pub(crate) fn on_channel_disconnect(&mut self, channel: &mut Channel) -> io::Result<()> {
+        if self.status == Status::Connecting {
+            // Disconnected before connected to the destination
+            let reason = if self.timed_out.load(Ordering::Acquire) {
+                "timeout"
+            } else {
+                "disconnected"
+            };
+            self.on_failure(channel, reason, false);
+        }
         channel.on_channel_disconnect();
         Ok(())
     }
@@ -187,7 +202,7 @@ impl<N: ConnectNode> SocketClient<N> {
             .encode(&message)
             .and_then(|bytes| channel.send_message(bytes).complete());
         if let Err(error) = sent {
-            self.on_failure(channel, &error.to_string());
+            self.on_failure(channel, &error.to_string(), true);
         }
     }
 
@@ -213,13 +228,15 @@ impl<N: ConnectNode> SocketClient<N> {
         }
     }
 
-    fn on_failure(&mut self, channel: &mut Channel, reason: &str) {
+    fn on_failure(&mut self, channel: &mut Channel, reason: &str, close: bool) {
         self.status = Status::Failed;
         self.done.store(true, Ordering::Release);
         self.pending.clear();
         let error = SocketConnectError::new(self.error_message(channel, reason));
         channel.on_generic_event(Box::new(ErrorEvent::new(error)));
-        channel.close();
+        if close {
+            channel.close();
+        }
     }
 
     fn error_message(&self, channel: &Channel, reason: &str) -> String {
