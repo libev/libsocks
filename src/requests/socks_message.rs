@@ -68,6 +68,19 @@ pub enum SocksMessage {
         /// The status of this response.
         status: authentication::Status,
     },
+    /// A SOCKS5 subnegotiation request for private authentication.
+    ///
+    /// [RFC 1928](https://www.rfc-editor.org/rfc/rfc1928#section-3) reserves the method codes `0x80` to `0xFE` for
+    /// private authentication methods.
+    Socks5PrivateAuthRequest {
+        /// The private token of this request.
+        token: Vec<u8>,
+    },
+    /// A SOCKS5 subnegotiation response for private authentication.
+    Socks5PrivateAuthResponse {
+        /// The status of this response.
+        status: authentication::Status,
+    },
     /// A SOCKS5 request detail message, as defined in
     /// [section 4 of RFC 1928](https://www.rfc-editor.org/rfc/rfc1928#section-4).
     Socks5CommandRequest {

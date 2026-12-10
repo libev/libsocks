@@ -56,6 +56,12 @@ fn handle_internally(message: &SocksMessage, mut out: BytesMut) -> io::Result<By
         SocksMessage::Socks5PasswordAuthResponse { status } => {
             socks5_password_auth_response(&mut out, *status)
         }
+        SocksMessage::Socks5PrivateAuthRequest { token } => {
+            socks5_private_auth_request(&mut out, token)
+        }
+        SocksMessage::Socks5PrivateAuthResponse { status } => {
+            socks5_private_auth_response(&mut out, *status)
+        }
         SocksMessage::Socks5CommandRequest {
             command_type,
             address,
@@ -144,6 +150,20 @@ fn socks5_password_auth_request(
 }
 
 fn socks5_password_auth_response(
+    out: &mut BytesMut,
+    status: authentication::Status,
+) -> io::Result<()> {
+    out.put_u8(1);
+    out.put_u8(status.code());
+    Ok(())
+}
+
+fn socks5_private_auth_request(out: &mut BytesMut, token: &[u8]) -> io::Result<()> {
+    out.put_u8(1);
+    put_prefixed(out, "token", token)
+}
+
+fn socks5_private_auth_response(
     out: &mut BytesMut,
     status: authentication::Status,
 ) -> io::Result<()> {

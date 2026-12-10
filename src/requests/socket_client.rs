@@ -174,6 +174,9 @@ impl<N: ConnectNode> SocketClient<N> {
             SocksMessage::Socks5PasswordAuthRequest { .. } => {
                 Some(ConnectionStatus::Socks5PasswordAuthResponse)
             }
+            SocksMessage::Socks5PrivateAuthRequest { .. } => {
+                Some(ConnectionStatus::Socks5PrivateAuthResponse)
+            }
             SocksMessage::Socks5CommandRequest { .. } => {
                 Some(ConnectionStatus::Socks5CommandResponse)
             }

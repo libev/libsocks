@@ -65,7 +65,7 @@ impl Socks5SendHandler {
     }
 
     /// Sets the username and the password that are sent to the server, with username-password authentication.
-    /// Empty values count as none.
+    /// Empty values count as none. Replaces the token of [`set_token`](Self::set_token).
     ///
     /// # Errors
     ///
@@ -83,6 +83,40 @@ impl Socks5SendHandler {
         let node = self.client.node_mut();
         node.username = Some(username).filter(|username| !username.is_empty());
         node.password = Some(password).filter(|password| !password.is_empty());
+        node.token = None;
+        Ok(self)
+    }
+
+    /// Sets the private authentication method and the token that is sent to the server. Replaces the username
+    /// and the password of [`set_password`](Self::set_password).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the method is not private, see [`Authentication::is_private`], or if the token is empty or
+    /// longer than 255 bytes.
+    pub fn set_token(
+        mut self,
+        method: Authentication,
+        token: impl Into<Vec<u8>>,
+    ) -> io::Result<Self> {
+        let token = token.into();
+        if !method.is_private() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("method must be in 0x80-0xFE: {}", method.code()),
+            ));
+        }
+        if token.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "token may not be empty",
+            ));
+        }
+        not_longer("token", token.len())?;
+        let node = self.client.node_mut();
+        node.username = None;
+        node.password = None;
+        node.token = Some((method, token));
         Ok(self)
     }
 
@@ -111,7 +145,7 @@ impl Socks5SendHandler {
         self.client.node().version()
     }
 
-    /// Returns the name of the authentication scheme in use: `none` or `password`.
+    /// Returns the name of the authentication scheme in use: `none`, `password` or `private`.
     pub fn authentication(&self) -> &'static str {
         self.client.node().authentication()
     }
@@ -155,15 +189,16 @@ impl ListenerAdapter<BytesMut, BytesMut> for Socks5SendHandler {
 struct Socks5ConnectNode {
     username: Option<String>,
     password: Option<String>,
+    token: Option<(Authentication, Vec<u8>)>,
     done: bool,
 }
 
 impl Socks5ConnectNode {
     fn method(&self) -> Authentication {
-        if self.username.is_none() && self.password.is_none() {
-            Authentication::Missing
-        } else {
-            Authentication::Password
+        match &self.token {
+            Some((method, _)) => *method,
+            None if self.username.is_none() && self.password.is_none() => Authentication::Missing,
+            None => Authentication::Password,
         }
     }
 
@@ -183,6 +218,7 @@ impl ConnectNode for Socks5ConnectNode {
 
     fn authentication(&self) -> &'static str {
         match self.method() {
+            method if method.is_private() => "private",
             Authentication::Password => "password",
             _ => "none",
         }
@@ -209,6 +245,9 @@ impl ConnectNode for Socks5ConnectNode {
             SocksMessage::Socks5PasswordAuthResponse { status } => {
                 auth_response(status, destination)
             }
+            SocksMessage::Socks5PrivateAuthResponse { status } => {
+                auth_response(status, destination)
+            }
             SocksMessage::Socks5CommandResponse { status, .. } => command_response(self, status),
             message => Err(format!("unexpected message: {message:?}")),
         }
@@ -225,17 +264,24 @@ fn initial_response(
     destination: &Destination,
 ) -> Result<Option<SocksMessage>, String> {
     let asked = node.method();
-    if method != asked {
+    if method != asked && !method.is_private() {
         // The server did not allow unauthenticated access nor accept the requested authentication scheme
         Err(format!("unexpected method: {method}"))
     } else if method == Authentication::Missing {
         Ok(Socks5ConnectNode::command_request(destination))
-    } else {
+    } else if method == Authentication::Password {
         // In case of password authentication, send an authentication request
         Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
             username: node.username.clone().unwrap_or_default(),
             password: node.password.clone().unwrap_or_default(),
         }))
+    } else {
+        match &node.token {
+            Some((_, token)) => Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
+                token: token.clone(),
+            })),
+            None => Err(format!("unexpected method: {method}")),
+        }
     }
 }
 
@@ -432,6 +478,35 @@ mod tests {
     }
 
     #[test]
+    fn set_token() {
+        let method = Authentication::Private(0x80);
+        let handler = Socks5SendHandler::host("example.com", 80)
+            .unwrap()
+            .set_token(method, vec![1, 2])
+            .unwrap();
+        assert_eq!(handler.authentication(), "private");
+        let mut node = handler.client.node().clone();
+        assert_eq!(
+            node.run(&destination()),
+            SocksMessage::Socks5InitialRequest {
+                methods: vec![Authentication::Missing, method]
+            }
+        );
+        let request = SocksMessage::Socks5PrivateAuthRequest { token: vec![1, 2] };
+        assert_eq!(
+            node.handle_response(&destination(), initial(method)),
+            Ok(Some(request))
+        );
+        let failure = SocksMessage::Socks5PrivateAuthResponse {
+            status: authentication::Status::Failure,
+        };
+        assert_eq!(
+            node.handle_response(&destination(), failure).unwrap_err(),
+            "status: FAILURE(255)"
+        );
+    }
+
+    #[test]
     fn invalid_arguments() {
         let handler = || Socks5SendHandler::new(SocketAddr::from((Ipv4Addr::LOCALHOST, 80)));
         assert!(handler().set_password("a".repeat(256), "").is_err());
@@ -440,6 +515,21 @@ mod tests {
             handler()
                 .set_password("a".repeat(255), "a".repeat(255))
                 .is_ok()
+        );
+        assert!(
+            handler()
+                .set_token(Authentication::Password, vec![1])
+                .is_err()
+        );
+        assert!(
+            handler()
+                .set_token(Authentication::Private(0x80), Vec::new())
+                .is_err()
+        );
+        assert!(
+            handler()
+                .set_token(Authentication::Private(0x80), vec![0; 256])
+                .is_err()
         );
         assert!(Socks5SendHandler::host("a".repeat(256), 80).is_err());
         assert!(Socks5SendHandler::host("a".repeat(255), 80).is_ok());

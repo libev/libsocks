@@ -79,7 +79,7 @@ impl fmt::Display for Authentication {
     }
 }
 
-/// The status of a SOCKS5 password authentication response.
+/// The status of a SOCKS5 password or private authentication response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
     /// The authentication succeeded.
