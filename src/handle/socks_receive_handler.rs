@@ -191,11 +191,16 @@ impl SocksReceiveHandler {
                     .await?
             }
             SocksMessage::Socks5PasswordAuthRequest { username, password } => {
-                self.socks5_password_auth_request(channel, client, &username, &password)
-                    .await?
+                self.socks5_password_auth_request(
+                    channel,
+                    client,
+                    &username,
+                    password.expose_secret(),
+                )
+                .await?
             }
             SocksMessage::Socks5PrivateAuthRequest { token } => {
-                self.socks5_private_auth_request(channel, client, &token)
+                self.socks5_private_auth_request(channel, client, token.expose_secret())
                     .await?
             }
             SocksMessage::Socks5CommandRequest {
@@ -465,6 +470,7 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocksReceiveHandler {
     }
 }
 
+// Debug of a message does not show passwords and tokens
 fn on_unknown_message(channel: &mut Channel, client: &str, message: &SocksMessage) {
     warn!("{client} got unexpected message {message:?}, closing");
     channel.close();

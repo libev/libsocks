@@ -16,7 +16,7 @@
 
 use crate::entities::Destination;
 use crate::interactions::ConnectNode;
-use crate::interactions::{Authentication, authentication};
+use crate::interactions::{Authentication, Secret, authentication};
 use crate::requests::socket_client::{Channel, SocketClient};
 use crate::requests::{Socks5ResponseStatus, SocksCommandType, SocksMessage};
 use crate::utils::checks::{check_ascii, not_longer};
@@ -273,12 +273,12 @@ fn initial_response(
         // In case of password authentication, send an authentication request
         Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
             username: node.username.clone().unwrap_or_default(),
-            password: node.password.clone().unwrap_or_default(),
+            password: Secret::new(node.password.clone().unwrap_or_default()),
         }))
     } else {
         match &node.token {
             Some((_, token)) => Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
-                token: token.clone(),
+                token: Secret::new(token.clone()),
             })),
             None => Err(format!("unexpected method: {method}")),
         }
@@ -425,7 +425,7 @@ mod tests {
         );
         let request = SocksMessage::Socks5PasswordAuthRequest {
             username: String::from("ada"),
-            password: String::from("pw"),
+            password: Secret::new(String::from("pw")),
         };
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Password)),
@@ -467,7 +467,7 @@ mod tests {
             .unwrap();
         let request = SocksMessage::Socks5PasswordAuthRequest {
             username: String::from("ada"),
-            password: String::new(),
+            password: Secret::new(String::new()),
         };
         let next = handler
             .client
@@ -492,7 +492,9 @@ mod tests {
                 methods: vec![Authentication::Missing, method]
             }
         );
-        let request = SocksMessage::Socks5PrivateAuthRequest { token: vec![1, 2] };
+        let request = SocksMessage::Socks5PrivateAuthRequest {
+            token: Secret::new(vec![1, 2]),
+        };
         assert_eq!(
             node.handle_response(&destination(), initial(method)),
             Ok(Some(request))

@@ -16,9 +16,11 @@
 
 pub mod authentication;
 mod connect_node;
+mod secret;
 
 pub use authentication::Authentication;
 pub(crate) use connect_node::ConnectNode;
+pub use secret::Secret;
 
 #[cfg(test)]
 mod tests {
