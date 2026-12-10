@@ -88,18 +88,26 @@ fn socks5_connect(destination: SocketAddr) -> Vec<u8> {
     request
 }
 
-fn success(destination: SocketAddr) -> Vec<u8> {
-    let mut response = vec![0x05, 0x00, 0x00, 0x01];
-    let SocketAddr::V4(destination) = destination else {
-        unreachable!()
-    };
-    response.extend_from_slice(&destination.ip().octets());
-    response.extend_from_slice(&destination.port().to_be_bytes());
-    response
+// A success has BND.ADDR and BND.PORT, the address of the server's socket to the destination
+fn bound(stream: &mut TcpStream) -> SocketAddr {
+    let mut response = [0; 10];
+    stream.read_exact(&mut response).unwrap();
+    assert_eq!(response[..4], [0x05, 0x00, 0x00, 0x01], "{response:?}");
+    let bound = SocketAddr::from((
+        [response[4], response[5], response[6], response[7]],
+        u16::from_be_bytes([response[8], response[9]]),
+    ));
+    assert!(bound.ip().is_loopback() && bound.port() != 0, "{bound}");
+    bound
+}
+
+fn connected(stream: &mut TcpStream, request: &[u8]) -> SocketAddr {
+    stream.write_all(request).unwrap();
+    bound(stream)
 }
 
 fn open_tunnel(stream: &mut TcpStream, destination: SocketAddr) {
-    exchange(stream, &socks5_connect(destination), &success(destination));
+    connected(stream, &socks5_connect(destination));
 }
 
 fn assert_echo(stream: &mut TcpStream) {
@@ -118,6 +126,28 @@ fn socks5_connect_without_authentication() {
 }
 
 #[test]
+fn socks5_reply_has_the_bound_address() {
+    // The destination tells the address that the connection comes from
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let destination = listener.local_addr().unwrap();
+    let (peer, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let (_stream, address) = listener.accept().unwrap();
+        peer.send(address).unwrap();
+        thread::sleep(Duration::from_secs(1));
+    });
+    let (manager, proxy) = start(SocksReceiveHandler::new());
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\x00");
+    let bound = connected(&mut stream, &socks5_connect(destination));
+    assert_eq!(
+        bound,
+        receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+    );
+    manager.shutdown();
+}
+
+#[test]
 fn socks5_connect_to_a_host() {
     let (manager, proxy) = start(SocksReceiveHandler::new());
     let destination = echo();
@@ -126,10 +156,8 @@ fn socks5_connect_to_a_host() {
     let mut request = vec![0x05, 0x01, 0x00, 0x03, 9];
     request.extend_from_slice(b"127.0.0.1");
     request.extend_from_slice(&destination.port().to_be_bytes());
-    let mut response = vec![0x05, 0x00, 0x00, 0x03, 9];
-    response.extend_from_slice(b"127.0.0.1");
-    response.extend_from_slice(&destination.port().to_be_bytes());
-    exchange(&mut stream, &request, &response);
+    // The reply has the IPv4 address that the server is bound to, not the host
+    connected(&mut stream, &request);
     assert_echo(&mut stream);
     manager.shutdown();
 }
@@ -143,10 +171,7 @@ fn socks5_connect_to_a_host_name() {
     let mut request = vec![0x05, 0x01, 0x00, 0x03, 9];
     request.extend_from_slice(b"localhost");
     request.extend_from_slice(&destination.port().to_be_bytes());
-    let mut response = vec![0x05, 0x00, 0x00, 0x03, 9];
-    response.extend_from_slice(b"localhost");
-    response.extend_from_slice(&destination.port().to_be_bytes());
-    exchange(&mut stream, &request, &response);
+    connected(&mut stream, &request);
     assert_echo(&mut stream);
     manager.shutdown();
 }
@@ -263,10 +288,9 @@ fn the_whole_handshake_and_data_in_one_packet() {
     let mut request = b"\x05\x01\x02\x01\x03ada\x02pw".to_vec();
     request.extend_from_slice(&socks5_connect(destination));
     request.extend_from_slice(b"hello");
-    let mut response = b"\x05\x02\x01\x00".to_vec();
-    response.extend_from_slice(&success(destination));
-    response.extend_from_slice(b"hello");
-    exchange(&mut stream, &request, &response);
+    exchange(&mut stream, &request, b"\x05\x02\x01\x00");
+    bound(&mut stream);
+    exchange(&mut stream, b"", b"hello");
     assert_echo(&mut stream);
     manager.shutdown();
 }
@@ -760,12 +784,13 @@ fn socks5_gssapi_authentication() {
         b"\x01\x02\x00\x02i\x01",
         b"\x01\x02\x00\x02i\x02",
     );
-    // The reply is protected too
+    // The reply is protected too: the header of a message with 11 bytes, then the reply
     exchange(
         &mut stream,
         &encrypted(&socks5_connect(destination)),
-        &encrypted(&success(destination)),
+        b"\x01\x03\x00\x0bc",
     );
+    bound(&mut stream);
     exchange(&mut stream, &encrypted(b"ping"), &encrypted(b"ping"));
 
     // A wrong token, and data that is not protected
