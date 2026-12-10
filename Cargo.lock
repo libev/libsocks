@@ -244,9 +244,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libev"
-version = "0.9.3"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3326974897d44e5be699abe4da15fb1c9642b23668f272ebf9403ceb9fc15fb9"
+checksum = "df5731563db4b08adcc4e2b1602e37c36404b2380b394271300493b392eba1eb"
 dependencies = [
  "bytes",
  "futures-core",
@@ -276,9 +276,9 @@ dependencies = [
 
 [[package]]
 name = "libudp"
-version = "0.6.2"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecc3fe98bc9fd39c6a17b45368f86db0b24a72fd91e799e8ac155c9c612b4207"
+checksum = "24c8ed17ff182b1940ea556f591117f91db1b4c4ce8dca95ceed1732628bdf14"
 dependencies = [
  "bytes",
  "futures-core",
@@ -295,9 +295,9 @@ dependencies = [
 
 [[package]]
 name = "libudp-dns"
-version = "0.8.2"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c300aee2540da38d76b7d71920372a9ed306fccedd87f4ee37590561409662dd"
+checksum = "9b8fc1d42c598bbcdf0d2a5bbb2ebc8788706c51d1b9db8b777c8e2a2521b40d"
 dependencies = [
  "bytes",
  "getifaddrs",

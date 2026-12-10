@@ -210,7 +210,7 @@ pub(crate) async fn open_connection(
     let builder = DefaultSocketManagerBuilder::new()
         .set_socket_pool(pool)
         .set_connect_timeout(config.connect_timeout())
-        .set_keep_alive_enable(true);
+        .set_keep_alive_enabled(true);
     let builder = match config.idle_timeout() {
         Some(idle_timeout) => builder.set_afk_timeout(idle_timeout),
         None => builder,
