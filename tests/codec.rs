@@ -806,6 +806,42 @@ fn idn_is_converted_for_a_host_request() {
     );
 }
 
+// The number of methods
+#[test]
+fn initial_request_methods() {
+    // None is written, nor read
+    let none = SocksMessage::Socks5InitialRequest {
+        methods: Vec::new(),
+    };
+    assert!(encoded(&none).is_err());
+    match decode(ConnectionStatus::Socks5InitialRequest, b"\x05\x00") {
+        Err(error) => assert!(
+            matches!(error, DecoderError::InvalidValue { .. }),
+            "{error:?}"
+        ),
+        _ => panic!("no methods were read"),
+    }
+    // The number is unsigned: 128 and 255 are not read as negative
+    for count in [1, 127, 128, 200, 255] {
+        let mut bytes = vec![0x05, count as u8];
+        bytes.extend(std::iter::repeat_n(0x00, count));
+        let (message, length) = decode(ConnectionStatus::Socks5InitialRequest, &bytes)
+            .unwrap()
+            .unwrap();
+        assert_eq!(length, bytes.len());
+        assert_eq!(
+            message,
+            SocksMessage::Socks5InitialRequest {
+                methods: vec![Authentication::Missing; count]
+            }
+        );
+    }
+    assert!(matches!(
+        decode(ConnectionStatus::Socks5InitialRequest, b"\x05\x02\x00"),
+        Ok(None)
+    ));
+}
+
 // ASCII only
 #[test]
 fn password_auth_request_is_ascii() {
@@ -821,4 +857,29 @@ fn password_auth_request_is_ascii() {
         let error = encoded(&request(username, password)).unwrap_err();
         assert_eq!(error.to_string(), format!("{field} must be ASCII"));
     }
+}
+
+// Fields of 255 bytes: a length above 127 is not read as negative
+#[test]
+fn long_fields_decode() {
+    let long = "a".repeat(255);
+    let request = SocksMessage::Socks5PasswordAuthRequest {
+        username: long.clone(),
+        password: Secret::new(long.clone()),
+    };
+    assert_eq!(
+        decoded(ConnectionStatus::Socks5PasswordAuthRequest, &request),
+        request
+    );
+    let address = SocksAddress::Host("a".repeat(255));
+    let request = socks5_request(SocksCommandType::Connect, address.clone(), 80);
+    assert_eq!(
+        decoded(ConnectionStatus::Socks5CommandRequest, &request),
+        request
+    );
+    let response = socks5_response(Socks5ResponseStatus::Success, address, 80);
+    assert_eq!(
+        decoded(ConnectionStatus::Socks5CommandResponse, &response),
+        response
+    );
 }
