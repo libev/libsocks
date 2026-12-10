@@ -364,7 +364,26 @@ fn timeout() {
         .unwrap()
         .set_timeout(Duration::from_millis(300));
     let seen = connect(handler, proxy);
-    assert_eq!(seen, ["disconnect"]);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].ends_with(" => example.com:80, timeout"), "{seen:?}");
+    assert_eq!(seen[1], "disconnect");
+}
+
+#[test]
+fn disconnected_before_the_handshake_is_done() {
+    // The server closes the connection after it has read the request
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.read_exact(&mut [0; 3]).unwrap();
+    });
+    let seen = connect(Socks5SendHandler::host("example.com", 80).unwrap(), address);
+    assert!(
+        seen[0].ends_with(" => example.com:80, disconnected"),
+        "{seen:?}"
+    );
+    assert_eq!(seen[1], "disconnect");
 }
 
 #[test]
