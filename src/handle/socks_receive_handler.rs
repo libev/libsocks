@@ -19,8 +19,8 @@ use crate::errors::DecoderError;
 use crate::handle::SocksMessageHandler;
 use crate::interactions::{Authentication, authentication};
 use crate::requests::socket_connection::{
-    Client, LookupClient, MAX_PENDING_SIZE, SocketConnection, SocketManager, open_connection,
-    remote, reply,
+    AddressFilter, Client, LookupClient, MAX_PENDING_SIZE, SocketConnection, SocketManager,
+    open_connection, remote, reply,
 };
 use crate::requests::{
     ConnectionStatus, Socks4ResponseStatus, Socks5ResponseStatus, SocksCommandType, SocksMessage,
@@ -33,7 +33,7 @@ use libev::utils::concurrent::enqueue;
 use log::{debug, warn};
 use std::fmt;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,6 +55,9 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct SocksReceiveHandler {
     authentication: Option<Arc<PasswordAuthentication>>,
     token: Option<(Authentication, Arc<TokenVerifier>)>,
+    address_filter: Option<Arc<AddressFilter>>,
+    connect_timeout: Duration,
+    idle_timeout: Option<Duration>,
     requester: LookupClient,
     handler: SocksMessageHandler,
     // The request that comes next, `None` while the destination is opened
@@ -73,16 +76,23 @@ impl fmt::Debug for SocksReceiveHandler {
         f.debug_struct("SocksReceiveHandler")
             .field("authentication", &self.authentication.is_some())
             .field("token", &self.token.as_ref().map(|(method, _)| method))
+            .field("address_filter", &self.address_filter.is_some())
+            .field("connect_timeout", &self.connect_timeout)
+            .field("idle_timeout", &self.idle_timeout)
             .finish_non_exhaustive()
     }
 }
 
 impl SocksReceiveHandler {
-    /// Creates a [`SocksReceiveHandler`] with recommended default settings: no authentication.
+    /// Creates a [`SocksReceiveHandler`] with recommended default settings: no authentication, and every destination
+    /// is allowed.
     pub fn new() -> Self {
         Self {
             authentication: None,
             token: None,
+            address_filter: None,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            idle_timeout: None,
             requester: LookupClient::default(),
             handler: SocksMessageHandler::default(),
             status: Some(ConnectionStatus::InitialRequest),
@@ -137,6 +147,35 @@ impl SocksReceiveHandler {
         Ok(self)
     }
 
+    /// Sets the function that decides whether the server may connect to an address. It returns `true` to allow
+    /// the address. Host names are checked after they are resolved.
+    ///
+    /// Default: `None` (every address is allowed)
+    pub fn set_address_filter(
+        mut self,
+        filter: impl Fn(&SocketAddr) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.address_filter = Some(Arc::new(filter));
+        self
+    }
+
+    /// Sets the connect timeout of the connection to the destination, after which the client gets a failure.
+    ///
+    /// Default: `10` seconds
+    pub fn set_connect_timeout(mut self, connect_timeout: Duration) -> Self {
+        self.connect_timeout = connect_timeout;
+        self
+    }
+
+    /// Sets the idle timeout of the connection to the destination, after which it is closed if no data was read or
+    /// written.
+    ///
+    /// Default: `None` (disabled)
+    pub fn set_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = Some(idle_timeout);
+        self
+    }
+
     fn has_authentication(&self) -> bool {
         self.authentication.is_some() || self.token.is_some()
     }
@@ -150,7 +189,12 @@ impl SocksReceiveHandler {
             socks4,
             destination: destination.clone(),
         };
-        let config = SocketConfig::new(DEFAULT_CONNECT_TIMEOUT, self.requester.clone());
+        let config = SocketConfig::new(
+            self.address_filter.clone(),
+            self.connect_timeout,
+            self.idle_timeout,
+            self.requester.clone(),
+        );
 
         // The destination is opened next to the client, so the handler can read the client in the meantime
         let target = destination.clone();
@@ -491,16 +535,34 @@ mod tests {
     #[test]
     fn settings() {
         let handler = SocksReceiveHandler::new();
-        assert!(!handler.has_authentication());
-        let handler = handler.set_password("ada", "pw");
+        assert_eq!(
+            (handler.connect_timeout, handler.idle_timeout),
+            (Duration::from_secs(10), None)
+        );
+        assert!(!handler.has_authentication() && handler.address_filter.is_none());
+        let handler = handler
+            .set_password("ada", "pw")
+            .set_address_filter(|address| address.ip().is_loopback())
+            .set_connect_timeout(Duration::from_secs(1))
+            .set_idle_timeout(Duration::from_secs(2));
         assert!(handler.has_authentication());
         let authenticate = handler.authentication.as_ref().unwrap();
         assert!(
             authenticate("ada", "pw") && !authenticate("ada", "bad") && !authenticate("eve", "pw")
         );
+        let allowed = handler.address_filter.as_ref().unwrap();
+        assert!(
+            allowed(&SocketAddr::from(([127, 0, 0, 1], 80)))
+                && !allowed(&SocketAddr::from(([10, 0, 0, 1], 80)))
+        );
+        assert_eq!(
+            (handler.connect_timeout, handler.idle_timeout),
+            (Duration::from_secs(1), Some(Duration::from_secs(2)))
+        );
         assert_eq!(
             format!("{handler:?}"),
-            "SocksReceiveHandler { authentication: true, token: None, .. }"
+            "SocksReceiveHandler { authentication: true, token: None, address_filter: true, \
+             connect_timeout: 1s, idle_timeout: Some(2s), .. }"
         );
     }
 

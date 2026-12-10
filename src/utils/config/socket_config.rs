@@ -13,24 +13,42 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-use crate::requests::socket_connection::LookupClient;
+use crate::requests::socket_connection::{AddressFilter, LookupClient};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) struct SocketConfig {
+    address_filter: Option<Arc<AddressFilter>>,
     connect_timeout: Duration,
+    idle_timeout: Option<Duration>,
     requester: LookupClient,
 }
 
 impl SocketConfig {
-    pub(crate) fn new(connect_timeout: Duration, requester: LookupClient) -> Self {
+    pub(crate) fn new(
+        address_filter: Option<Arc<AddressFilter>>,
+        connect_timeout: Duration,
+        idle_timeout: Option<Duration>,
+        requester: LookupClient,
+    ) -> Self {
         Self {
+            address_filter,
             connect_timeout,
+            idle_timeout,
             requester,
         }
     }
 
+    pub fn address_filter(&self) -> Option<Arc<AddressFilter>> {
+        self.address_filter.clone()
+    }
+
     pub fn connect_timeout(&self) -> Duration {
         self.connect_timeout
+    }
+
+    pub fn idle_timeout(&self) -> Option<Duration> {
+        self.idle_timeout
     }
 
     pub fn requester(&self) -> LookupClient {
