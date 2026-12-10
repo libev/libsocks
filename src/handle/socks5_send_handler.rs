@@ -264,7 +264,7 @@ fn initial_response(
     destination: &Destination,
 ) -> Result<Option<SocksMessage>, String> {
     let asked = node.method();
-    if method != asked && !method.is_private() {
+    if method != Authentication::Missing && method != asked && !method.is_private() {
         // The server did not allow unauthenticated access nor accept the requested authentication scheme
         Err(format!("unexpected method: {method}"))
     } else if method == Authentication::Missing {
@@ -430,6 +430,11 @@ mod tests {
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Password)),
             Ok(Some(request))
+        );
+        // The server may allow unauthenticated access after all
+        assert_eq!(
+            node.handle_response(&destination(), initial(Authentication::Missing)),
+            Ok(command_request())
         );
         let success = SocksMessage::Socks5PasswordAuthResponse {
             status: authentication::Status::Success,
