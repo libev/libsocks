@@ -21,6 +21,7 @@ use libev::hooks::{EventListener, ListenerAdapter};
 use libev::{DefaultSocketManagerBuilder, SocketManager};
 use libev_socks::events::{ErrorEvent, ReadyEvent};
 use libev_socks::handle::*;
+use libev_socks::interactions::*;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Sender};
@@ -524,6 +525,105 @@ fn authentication() {
     exchange(&mut stream, b"\x05\x01\x02", b"\x05\x02");
     exchange(&mut stream, b"\x01\x03ada\x03xxx", b"\x01\xff");
     assert!(closed_by_peer(&mut stream));
+    manager.shutdown();
+}
+
+#[test]
+fn socks5_private_authentication() {
+    let method = Authentication::Private(0x80);
+    let (manager, proxy) = start(
+        SocksReceiveHandler::new()
+            .set_token(method, b"tok".to_vec())
+            .unwrap(),
+    );
+    let destination = echo();
+
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x02\x00\x80", b"\x05\x80");
+    exchange(&mut stream, b"\x01\x03tok", b"\x01\x00");
+    open_tunnel(&mut stream, destination);
+    assert_echo(&mut stream);
+
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x02\x00\x80", b"\x05\x80");
+    exchange(&mut stream, b"\x01\x03bad", b"\x01\xff");
+    assert!(closed_by_peer(&mut stream));
+
+    // The client does not offer the method, and a server that requires authentication does not let it in without
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\xff");
+    assert!(closed_by_peer(&mut stream));
+    let mut stream = connect(proxy);
+    exchange(
+        &mut stream,
+        &socks4_request(destination),
+        b"\x00\x5b\x00\x00\x00\x00\x00\x00",
+    );
+    assert!(closed_by_peer(&mut stream));
+    manager.shutdown();
+}
+
+#[test]
+fn password_and_private_authentication() {
+    let handler = SocksReceiveHandler::new()
+        .set_password("ada", "pw")
+        .set_token(Authentication::Private(0x80), b"tok".to_vec())
+        .unwrap();
+    let (manager, proxy) = start(handler);
+    let destination = echo();
+
+    // A client that offers both is asked for the password
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x02\x80\x02", b"\x05\x02");
+    exchange(&mut stream, b"\x01\x03ada\x02pw", b"\x01\x00");
+    open_tunnel(&mut stream, destination);
+    assert_echo(&mut stream);
+
+    // A client that offers the private method only is asked for the token
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x80", b"\x05\x80");
+    exchange(&mut stream, b"\x01\x03tok", b"\x01\x00");
+    open_tunnel(&mut stream, destination);
+    assert_echo(&mut stream);
+    manager.shutdown();
+}
+
+#[test]
+fn private_method_that_is_not_private() {
+    for method in [
+        Authentication::Missing,
+        Authentication::Password,
+        Authentication::Unknown(0x7f),
+    ] {
+        assert!(
+            SocksReceiveHandler::new()
+                .set_token(method, b"tok".to_vec())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn the_send_handler_authenticates_with_a_private_method() {
+    let (manager, proxy) = start(
+        SocksReceiveHandler::new()
+            .set_token(Authentication::Private(0x80), b"tok".to_vec())
+            .unwrap(),
+    );
+    let destination = echo();
+    let handler = Socks5SendHandler::new(destination)
+        .set_token(Authentication::Private(0x80), b"tok".to_vec())
+        .unwrap();
+    assert_eq!(
+        through_the_proxy(handler, proxy),
+        ["connected", "ready", "data ping", "disconnect"]
+    );
+    let handler = Socks5SendHandler::new(destination)
+        .set_token(Authentication::Private(0x80), b"bad".to_vec())
+        .unwrap();
+    let seen = through_the_proxy(handler, proxy);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].ends_with(", status: FAILURE(255)"), "{seen:?}");
     manager.shutdown();
 }
 

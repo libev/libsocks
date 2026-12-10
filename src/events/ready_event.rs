@@ -48,7 +48,7 @@ impl ReadyEvent {
         self.version
     }
 
-    /// Returns the name of the authentication scheme in use: `none`, `username` or `password`.
+    /// Returns the name of the authentication scheme in use: `none`, `username`, `password` or `private`.
     pub fn authentication(&self) -> &'static str {
         self.authentication
     }

@@ -114,6 +114,13 @@ fn socks5() {
         b"\x01\xff",
     );
     round_trip(
+        ConnectionStatus::Socks5PrivateAuthRequest,
+        SocksMessage::Socks5PrivateAuthRequest {
+            token: vec![1, 2, 3],
+        },
+        b"\x01\x03\x01\x02\x03",
+    );
+    round_trip(
         ConnectionStatus::Socks5CommandRequest,
         SocksMessage::Socks5CommandRequest {
             command_type: SocksCommandType::Connect,
@@ -376,6 +383,15 @@ fn password_auth_request_encoding_checks_the_length() {
 }
 
 #[test]
+fn private_auth_request_encoding_checks_the_length() {
+    let request = |length| SocksMessage::Socks5PrivateAuthRequest {
+        token: vec![0; length],
+    };
+    assert!(encoded(&request(255)).is_ok());
+    invalid_field_length(&request(256));
+}
+
+#[test]
 fn command_request_encoding_checks_the_host_length() {
     let request =
         |host: String| socks5_request(SocksCommandType::Connect, SocksAddress::Host(host), 8080);
@@ -557,6 +573,32 @@ fn password_auth_response_decoder() {
             message
         );
     }
+}
+
+#[test]
+fn private_auth_request_decoder_keeps_the_remaining_bytes() {
+    let bytes = [0x01, 0x04, 1, 2, 3, 4, b'G', b'E', b'T'];
+    let (message, length) = decode(ConnectionStatus::Socks5PrivateAuthRequest, &bytes)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        message,
+        SocksMessage::Socks5PrivateAuthRequest {
+            token: vec![1, 2, 3, 4]
+        }
+    );
+    assert_eq!(&bytes[length..], b"GET");
+}
+
+#[test]
+fn private_auth_request_decoder_fails_on_a_wrong_version() {
+    assert!(
+        decode(
+            ConnectionStatus::Socks5PrivateAuthRequest,
+            &[0x02, 0x03, b'a', b'b', b'c']
+        )
+        .is_err()
+    );
 }
 
 // `DecoderError`

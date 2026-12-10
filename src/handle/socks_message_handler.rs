@@ -90,7 +90,7 @@ mod tests {
         let mut handler = SocksMessageHandler::default();
         handler.receive(BytesMut::from(&b"\x02\x03abcGET"[..]));
         let error = handler
-            .decode(ConnectionStatus::Socks5PasswordAuthRequest)
+            .decode(ConnectionStatus::Socks5PrivateAuthRequest)
             .unwrap_err();
         assert!(
             matches!(error, DecoderError::UnsupportedVersion { .. }),

@@ -22,6 +22,7 @@ use libev::requests::sockactions::SocketAction;
 use libev::{DefaultSocketManagerBuilder, SocketManager};
 use libev_socks::events::{ErrorEvent, ReadyEvent};
 use libev_socks::handle::*;
+use libev_socks::interactions::*;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -191,6 +192,29 @@ fn socks5_with_password() {
         seen,
         [
             "connected socks5 password example.com:80",
+            "ready",
+            "data pong",
+            "disconnect"
+        ]
+    );
+}
+
+#[test]
+fn socks5_with_private_auth() {
+    let steps: &[(&[u8], &[u8])] = &[
+        (b"\x05\x02\x00\x80", b"\x05\x80"),
+        (b"\x01\x03\x01\x02\x03", b"\x01\x00"),
+        (COMMAND, COMMAND_SUCCESS),
+    ];
+    let handler = Socks5SendHandler::host("example.com", 80)
+        .unwrap()
+        .set_token(Authentication::Private(0x80), vec![1, 2, 3])
+        .unwrap();
+    let seen = connect(handler, proxy(script(steps), true));
+    assert_eq!(
+        seen,
+        [
+            "connected socks5 private example.com:80",
             "ready",
             "data pong",
             "disconnect"

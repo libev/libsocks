@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type PasswordAuthentication = dyn Fn(&str, &str) -> bool + Send + Sync;
+type TokenVerifier = dyn Fn(&[u8]) -> bool + Send + Sync;
 
 type Channel = BufferedChannel<BytesMut, BytesMut>;
 
@@ -53,6 +54,7 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub struct SocksReceiveHandler {
     authentication: Option<Arc<PasswordAuthentication>>,
+    token: Option<(Authentication, Arc<TokenVerifier>)>,
     requester: LookupClient,
     handler: SocksMessageHandler,
     // The request that comes next, `None` while the destination is opened
@@ -70,6 +72,7 @@ impl fmt::Debug for SocksReceiveHandler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SocksReceiveHandler")
             .field("authentication", &self.authentication.is_some())
+            .field("token", &self.token.as_ref().map(|(method, _)| method))
             .finish_non_exhaustive()
     }
 }
@@ -79,6 +82,7 @@ impl SocksReceiveHandler {
     pub fn new() -> Self {
         Self {
             authentication: None,
+            token: None,
             requester: LookupClient::default(),
             handler: SocksMessageHandler::default(),
             status: Some(ConnectionStatus::InitialRequest),
@@ -104,8 +108,37 @@ impl SocksReceiveHandler {
         self
     }
 
+    /// Sets the token that a client has to send with the specified private authentication method.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the method is not private, see [`Authentication::is_private`].
+    pub fn set_token(self, method: Authentication, token: impl Into<Vec<u8>>) -> io::Result<Self> {
+        let token = token.into();
+        self.set_secret(method, move |sent| sent == token)
+    }
+
+    /// Sets the private authentication method, and the function that checks the token of a client. It returns `true`
+    /// to accept the client.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the method is not private, see [`Authentication::is_private`].
+    pub fn set_secret(
+        mut self,
+        method: Authentication,
+        authentication: impl Fn(&[u8]) -> bool + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        if !method.is_private() {
+            let message = format!("method must be in 0x80-0xFE: {}", method.code());
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        self.token = Some((method, Arc::new(authentication)));
+        Ok(self)
+    }
+
     fn has_authentication(&self) -> bool {
-        self.authentication.is_some()
+        self.authentication.is_some() || self.token.is_some()
     }
 
     fn connect(&self, channel: &Channel, destination: Destination, socks4: bool) {
@@ -161,6 +194,10 @@ impl SocksReceiveHandler {
                 self.socks5_password_auth_request(channel, client, &username, &password)
                     .await?
             }
+            SocksMessage::Socks5PrivateAuthRequest { token } => {
+                self.socks5_private_auth_request(channel, client, &token)
+                    .await?
+            }
             SocksMessage::Socks5CommandRequest {
                 command_type,
                 address,
@@ -213,9 +250,10 @@ impl SocksReceiveHandler {
         client: &str,
         methods: &[Authentication],
     ) -> io::Result<()> {
-        let method = match &self.authentication {
-            Some(_) if methods.contains(&Authentication::Password) => Authentication::Password,
-            None if methods.contains(&Authentication::Missing) => Authentication::Missing,
+        let method = match (&self.authentication, &self.token) {
+            (Some(_), _) if methods.contains(&Authentication::Password) => Authentication::Password,
+            (_, Some((private, _))) if methods.contains(private) => *private,
+            (None, None) if methods.contains(&Authentication::Missing) => Authentication::Missing,
             _ => Authentication::Unaccepted,
         };
         if method == Authentication::Unaccepted {
@@ -230,6 +268,7 @@ impl SocksReceiveHandler {
         self.status = match method {
             Authentication::Missing => Some(ConnectionStatus::Socks5CommandRequest),
             Authentication::Password => Some(ConnectionStatus::Socks5PasswordAuthRequest),
+            method if method.is_private() => Some(ConnectionStatus::Socks5PrivateAuthRequest),
             _ => {
                 channel.close();
                 None
@@ -249,21 +288,24 @@ impl SocksReceiveHandler {
             .authentication
             .as_ref()
             .is_some_and(|authenticate| authenticate(username, password));
-        let status = if allowed {
-            debug!("{client} socks5 password authentication succeeded");
-            authentication::Status::Success
-        } else {
-            warn!("{client} socks5 password authentication failed");
-            authentication::Status::Failure
-        };
-        self.send(channel, SocksMessage::Socks5PasswordAuthResponse { status })
-            .await?;
-        if allowed {
-            self.status = Some(ConnectionStatus::Socks5CommandRequest);
-        } else {
-            channel.close();
-        }
-        Ok(())
+        let response = |status| SocksMessage::Socks5PasswordAuthResponse { status };
+        self.authenticated(channel, client, "password", allowed, response)
+            .await
+    }
+
+    async fn socks5_private_auth_request(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        token: &[u8],
+    ) -> io::Result<()> {
+        let allowed = self
+            .token
+            .as_ref()
+            .is_some_and(|(_, authenticate)| authenticate(token));
+        let response = |status| SocksMessage::Socks5PrivateAuthResponse { status };
+        self.authenticated(channel, client, "private", allowed, response)
+            .await
     }
 
     async fn socks5_command_request(
@@ -293,6 +335,31 @@ impl SocksReceiveHandler {
         )
         .await?;
         channel.close();
+        Ok(())
+    }
+
+    /// Answers a password or a private authentication, and closes the channel if it failed.
+    async fn authenticated(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        method: &str,
+        allowed: bool,
+        response: fn(authentication::Status) -> SocksMessage,
+    ) -> io::Result<()> {
+        let status = if allowed {
+            debug!("{client} socks5 {method} authentication succeeded");
+            authentication::Status::Success
+        } else {
+            warn!("{client} socks5 {method} authentication failed");
+            authentication::Status::Failure
+        };
+        self.send(channel, response(status)).await?;
+        if allowed {
+            self.status = Some(ConnectionStatus::Socks5CommandRequest);
+        } else {
+            channel.close();
+        }
         Ok(())
     }
 
@@ -427,7 +494,39 @@ mod tests {
         );
         assert_eq!(
             format!("{handler:?}"),
-            "SocksReceiveHandler { authentication: true, .. }"
+            "SocksReceiveHandler { authentication: true, token: None, .. }"
         );
+    }
+
+    #[test]
+    fn set_token() {
+        let method = Authentication::Private(0x80);
+        let handler = SocksReceiveHandler::new()
+            .set_token(method, b"token".to_vec())
+            .unwrap();
+        assert!(handler.has_authentication() && handler.authentication.is_none());
+        let (private, authenticate) = handler.token.as_ref().unwrap();
+        assert_eq!(*private, method);
+        assert!(
+            authenticate(b"token")
+                && !authenticate(b"tokeN")
+                && !authenticate(b"")
+                && !authenticate(b"tokens")
+        );
+        assert!(format!("{handler:?}").contains("token: Some(Private(128))"));
+        // Only the private methods can be used
+        for method in [
+            Authentication::Missing,
+            Authentication::Password,
+            Authentication::Unaccepted,
+            Authentication::Unknown(0x7f),
+        ] {
+            assert!(
+                SocksReceiveHandler::new()
+                    .set_secret(method, |_| true)
+                    .is_err(),
+                "{method}"
+            );
+        }
     }
 }

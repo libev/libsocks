@@ -35,6 +35,10 @@ pub enum ConnectionStatus {
     Socks5PasswordAuthRequest,
     /// A SOCKS5 subnegotiation response for username-password authentication.
     Socks5PasswordAuthResponse,
+    /// A SOCKS5 subnegotiation request for private authentication.
+    Socks5PrivateAuthRequest,
+    /// A SOCKS5 subnegotiation response for private authentication.
+    Socks5PrivateAuthResponse,
     /// A SOCKS5 request detail message.
     Socks5CommandRequest,
     /// A response to a SOCKS5 request detail message.
