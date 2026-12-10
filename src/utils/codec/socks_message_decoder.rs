@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+use crate::entities::*;
 use crate::errors::DecoderError;
 use crate::interactions::*;
 use crate::requests::*;
-use crate::utils::io_util::{address, check_version, prefixed_string, take};
+use crate::utils::io_util::{address, c_string, check_version, prefixed_string, take};
 use bytes::{Buf, TryGetError};
+use std::net::Ipv4Addr;
 
 /// Why a message could not be decoded, so that `?` works for both cases inside the decoder.
 #[derive(Debug)]
@@ -62,6 +64,9 @@ fn handle_internally(
     input: &mut &[u8],
 ) -> Result<SocksMessage, ReadError> {
     match status {
+        ConnectionStatus::InitialRequest => initial_request(input),
+        ConnectionStatus::Socks4CommandRequest => socks4_command_request(input),
+        ConnectionStatus::Socks4CommandResponse => socks4_command_response(input),
         ConnectionStatus::Socks5InitialRequest => socks5_initial_request(input),
         ConnectionStatus::Socks5InitialResponse => socks5_initial_response(input),
         ConnectionStatus::Socks5PasswordAuthRequest => socks5_password_auth_request(input),
@@ -69,6 +74,62 @@ fn handle_internally(
         ConnectionStatus::Socks5CommandRequest => socks5_command_request(input),
         ConnectionStatus::Socks5CommandResponse => socks5_command_response(input),
     }
+}
+
+// The first byte of the first request tells the version, and so which request it is
+fn initial_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+    match input
+        .first()
+        .map(|&version| SocksVersion::from_code(version))
+    {
+        None => Err(ReadError::Incomplete),
+        Some(SocksVersion::Socks4a) => socks4_command_request(input),
+        Some(SocksVersion::Socks5) => socks5_initial_request(input),
+        Some(SocksVersion::Unknown) => Err(DecoderError::UnsupportedVersion {
+            name: "protocol",
+            version: input[0],
+        }
+        .into()),
+    }
+}
+
+fn socks4_command_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+    check_version(input, 4, "protocol")?;
+    let command_type = SocksCommandType::from_code(input.try_get_u8()?);
+    let port = input.try_get_u16()?;
+    if port == 0 {
+        return Err(DecoderError::InvalidValue {
+            message: String::from("port may not be 0"),
+        }
+        .into());
+    }
+    let ip = Ipv4Addr::from(input.try_get_u32()?);
+    let user_id = c_string(input, "user_id")?;
+    // Check for the SOCKS4a protocol marker 0.0.0.x, where x is not 0. The host name follows the user ID
+    let octets = ip.octets();
+    let address = if octets[..3] == [0, 0, 0] && octets[3] != 0 {
+        SocksAddress::Host(c_string(input, "address")?)
+    } else {
+        SocksAddress::Ipv4(ip)
+    };
+    Ok(SocksMessage::Socks4CommandRequest {
+        command_type,
+        address,
+        port,
+        user_id,
+    })
+}
+
+fn socks4_command_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+    check_version(input, 0, "reply")?;
+    let status = Socks4ResponseStatus::from_code(input.try_get_u8()?);
+    let port = input.try_get_u16()?;
+    let address = Ipv4Addr::from(input.try_get_u32()?);
+    Ok(SocksMessage::Socks4CommandResponse {
+        status,
+        address,
+        port,
+    })
 }
 
 fn socks5_initial_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {

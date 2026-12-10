@@ -14,13 +14,34 @@
  * limitations under the License.
  */
 
-use crate::entities::SocksAddress;
+use crate::entities::{SocksAddress, SocksVersion};
 use crate::interactions::{Authentication, authentication};
-use crate::requests::{Socks5ResponseStatus, SocksCommandType};
+use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus, SocksCommandType};
+use std::net::Ipv4Addr;
 
-/// A SOCKS5 protocol message.
+/// A SOCKS protocol message, of either version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SocksMessage {
+    /// A SOCKS4a `CONNECT` or `BIND` request.
+    Socks4CommandRequest {
+        /// The type of this request.
+        command_type: SocksCommandType,
+        /// The `DSTIP` field of this request, or the host name of a SOCKS4a request.
+        address: SocksAddress,
+        /// The `DSTPORT` field of this request.
+        port: u16,
+        /// The `USERID` field of this request.
+        user_id: String,
+    },
+    /// A SOCKS4a response.
+    Socks4CommandResponse {
+        /// The status of this response.
+        status: Socks4ResponseStatus,
+        /// The `DSTIP` field of this response.
+        address: Ipv4Addr,
+        /// The `DSTPORT` field of this response.
+        port: u16,
+    },
     /// An initial SOCKS5 authentication method selection request, as defined in
     /// [section 3 of RFC 1928](https://www.rfc-editor.org/rfc/rfc1928#section-3).
     Socks5InitialRequest {
@@ -67,4 +88,16 @@ pub enum SocksMessage {
         /// The `BND.PORT` field of this response.
         port: u16,
     },
+}
+
+impl SocksMessage {
+    /// Returns the protocol version of this message.
+    pub fn version(&self) -> SocksVersion {
+        match self {
+            Self::Socks4CommandRequest { .. } | Self::Socks4CommandResponse { .. } => {
+                SocksVersion::Socks4a
+            }
+            _ => SocksVersion::Socks5,
+        }
+    }
 }

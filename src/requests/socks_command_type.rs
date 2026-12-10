@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-/// The type of a command request.
+/// The type of a command request. SOCKS4a has only `CONNECT` and `BIND`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SocksCommandType {
     /// Asks the server to connect to the destination.

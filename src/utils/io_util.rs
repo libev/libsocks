@@ -56,6 +56,23 @@ pub(crate) fn prefixed_string(input: &mut &[u8], field: &str) -> Result<String, 
     string(input, length, field)
 }
 
+pub(crate) fn c_string(input: &mut &[u8], field: &'static str) -> Result<String, ReadError> {
+    match input
+        .iter()
+        .take(MAX_FIELD_LENGTH + 1)
+        .position(|&byte| byte == 0)
+    {
+        Some(length) => {
+            let value = string(input, length, field)?;
+            // Skip the NUL
+            input.advance(1);
+            Ok(value)
+        }
+        None if input.len() > MAX_FIELD_LENGTH => Err(DecoderError::FieldTooLong { field }.into()),
+        None => Err(ReadError::Incomplete),
+    }
+}
+
 pub(crate) fn address(input: &mut &[u8]) -> Result<SocksAddress, ReadError> {
     match AddressType::from_code(input.try_get_u8()?) {
         AddressType::Ipv4 => Ok(SocksAddress::Ipv4(Ipv4Addr::from(input.try_get_u32()?))),
@@ -73,6 +90,21 @@ pub(crate) fn put_prefixed(out: &mut BytesMut, field: &str, bytes: &[u8]) -> io:
     })?;
     out.put_u8(length);
     out.put_slice(bytes);
+    Ok(())
+}
+
+pub(crate) fn put_c_string(out: &mut BytesMut, field: &str, value: &str) -> io::Result<()> {
+    // SOCKS4 uses NUL bytes as field delimiters
+    if value.contains('\0') {
+        return Err(invalid(format!("{field} may not contain a zero byte")));
+    }
+    if value.len() > MAX_FIELD_LENGTH {
+        return Err(invalid(format!(
+            "{field} may not be longer than {MAX_FIELD_LENGTH} bytes"
+        )));
+    }
+    out.put_slice(value.as_bytes());
+    out.put_u8(0);
     Ok(())
 }
 

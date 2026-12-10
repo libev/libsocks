@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+use crate::utils::codec::MAX_FIELD_LENGTH;
 use std::fmt;
 
 /// The bytes could not be decoded as a SOCKS message.
@@ -32,7 +33,12 @@ pub enum DecoderError {
         /// The code of the address type.
         code: u8,
     },
-    /// A field holds a value that is not valid, such as text that is not UTF-8.
+    /// A field is longer than 255 bytes.
+    FieldTooLong {
+        /// The name of the field.
+        field: &'static str,
+    },
+    /// A field holds a value that is not valid, such as the port `0`.
     InvalidValue {
         /// Describes the value.
         message: String,
@@ -47,6 +53,9 @@ impl fmt::Display for DecoderError {
             }
             Self::UnsupportedAddressType { code } => {
                 write!(f, "address type {code} is not supported")
+            }
+            Self::FieldTooLong { field } => {
+                write!(f, "{field} may not be longer than {MAX_FIELD_LENGTH} bytes")
             }
             Self::InvalidValue { message } => f.write_str(message),
         }
@@ -74,6 +83,11 @@ mod tests {
         assert_eq!(error.to_string(), "protocol version 6 is not supported");
         let error = DecoderError::UnsupportedAddressType { code: 9 };
         assert_eq!(error.to_string(), "address type 9 is not supported");
+        let error = DecoderError::FieldTooLong { field: "user_id" };
+        assert_eq!(
+            error.to_string(),
+            "user_id may not be longer than 255 bytes"
+        );
         let error = DecoderError::InvalidValue {
             message: String::from("x"),
         };
