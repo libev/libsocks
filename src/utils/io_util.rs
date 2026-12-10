@@ -20,6 +20,7 @@ use crate::errors::DecoderError;
 use crate::utils::codec::MAX_FIELD_LENGTH;
 use crate::utils::codec::socks_message_decoder::ReadError;
 use bytes::{Buf, BufMut, BytesMut};
+use std::borrow::Cow;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -76,9 +77,25 @@ pub(crate) fn c_string(input: &mut &[u8], field: &'static str) -> Result<String,
 pub(crate) fn address(input: &mut &[u8]) -> Result<SocksAddress, ReadError> {
     match AddressType::from_code(input.try_get_u8()?) {
         AddressType::Ipv4 => Ok(SocksAddress::Ipv4(Ipv4Addr::from(input.try_get_u32()?))),
-        AddressType::Host => Ok(SocksAddress::Host(prefixed_string(input, "address")?)),
+        AddressType::Host => host_address(prefixed_string(input, "address")?),
         AddressType::Ipv6 => Ok(SocksAddress::Ipv6(Ipv6Addr::from(input.try_get_u128()?))),
         kind => Err(DecoderError::UnsupportedAddressType { code: kind.code() }.into()),
+    }
+}
+
+pub(crate) fn ascii_host(host: &str) -> Result<Cow<'_, str>, String> {
+    if host.is_ascii() {
+        return Ok(Cow::Borrowed(host));
+    }
+    idna::domain_to_ascii(host)
+        .map(Cow::Owned)
+        .map_err(|_| format!("{host} is not a valid host name"))
+}
+
+pub(crate) fn host_address(host: String) -> Result<SocksAddress, ReadError> {
+    match ascii_host(&host).map_err(|message| DecoderError::InvalidValue { message })? {
+        Cow::Borrowed(_) => Ok(SocksAddress::Host(host)),
+        Cow::Owned(ascii) => Ok(SocksAddress::Host(ascii)),
     }
 }
 
@@ -112,7 +129,12 @@ pub(crate) fn put_address(out: &mut BytesMut, address: &SocksAddress) -> io::Res
     out.put_u8(address.kind().code());
     match address {
         SocksAddress::Ipv4(ip) => out.put_slice(&ip.octets()),
-        SocksAddress::Host(host) => put_prefixed(out, "address", host.as_bytes())?,
+        // The length of the host in ASCII, as it is sent
+        SocksAddress::Host(host) => put_prefixed(
+            out,
+            "address",
+            ascii_host(host).map_err(invalid)?.as_bytes(),
+        )?,
         SocksAddress::Ipv6(ip) => out.put_slice(&ip.octets()),
     }
     Ok(())

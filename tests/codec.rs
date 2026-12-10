@@ -175,6 +175,32 @@ fn initial_request() {
 }
 
 #[test]
+fn idn() {
+    let request = |host: &str| SocksMessage::Socks5CommandRequest {
+        command_type: SocksCommandType::Connect,
+        address: SocksAddress::Host(host.into()),
+        port: 80,
+    };
+    let mut out = BytesMut::new();
+    encode(&request("bücher.example"), &mut out).unwrap();
+    assert_eq!(
+        &out[..],
+        b"\x05\x01\x00\x03\x15xn--bcher-kva.example\x00\x50"
+    );
+    let (decoded, _) = decode(
+        ConnectionStatus::Socks5CommandRequest,
+        "\x05\x01\x00\x03\x0fbücher.example\x00\x50".as_bytes(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(decoded, request("xn--bcher-kva.example"));
+    // An ASCII host name is not changed, not even lowercased
+    let mut out = BytesMut::new();
+    encode(&request("Abc.Test"), &mut out).unwrap();
+    assert_eq!(&out[..], b"\x05\x01\x00\x03\x08Abc.Test\x00\x50");
+}
+
+#[test]
 fn socks4_port_zero() {
     assert!(
         decode(
@@ -488,10 +514,13 @@ fn command_request_decoder_host() {
     for command_type in COMMANDS {
         for host in hosts {
             for port in PORTS {
-                let message = socks5_request(command_type, SocksAddress::Host(host.into()), port);
+                // The encoder converts the host name to ASCII
+                let sent = socks5_request(command_type, SocksAddress::Host(host.into()), port);
+                let ascii = idna::domain_to_ascii(host).unwrap();
+                let expected = socks5_request(command_type, SocksAddress::Host(ascii), port);
                 assert_eq!(
-                    decoded(ConnectionStatus::Socks5CommandRequest, &message),
-                    message,
+                    decoded(ConnectionStatus::Socks5CommandRequest, &sent),
+                    expected,
                     "{host}"
                 );
             }
@@ -664,6 +693,31 @@ fn decoder_errors() {
         ),
         DecoderError::InvalidValue { .. }
     ));
+}
+
+// A host name is converted to ASCII before its length counts
+#[test]
+fn idn_longer_than_255_chars() {
+    let host = "παράδειγμα.δοκιμή".repeat(16);
+    assert!(host.len() > 255);
+    assert!(
+        encoded(&socks5_request(
+            SocksCommandType::Bind,
+            SocksAddress::Host(host),
+            1
+        ))
+        .is_err()
+    );
+    // A long host name that is short in ASCII is allowed
+    let short = "παράδειγμα.δοκιμή".to_string();
+    assert!(
+        encoded(&socks5_request(
+            SocksCommandType::Bind,
+            SocksAddress::Host(short),
+            1
+        ))
+        .is_ok()
+    );
 }
 
 // ASCII only

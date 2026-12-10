@@ -53,7 +53,7 @@ impl Socks4SendHandler {
     ///
     /// # Errors
     ///
-    /// Returns an error if the host name is longer than 255 bytes.
+    /// Returns an error if the host name is not valid, or longer than 255 bytes in ASCII.
     pub fn host(host: impl Into<String>, port: u16) -> io::Result<Self> {
         Ok(Self {
             client: SocketClient::new(
