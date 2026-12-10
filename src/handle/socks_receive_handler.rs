@@ -102,10 +102,14 @@ impl SocksReceiveHandler {
 
     /// Sets the username and the password that a client has to send, with username-password authentication.
     ///
-    /// Replaces the function of [`set_authentication`](Self::set_authentication).
+    /// They are compared in constant time. Replaces the function of
+    /// [`set_authentication`](Self::set_authentication).
     pub fn set_password(self, username: impl Into<String>, password: impl Into<String>) -> Self {
         let (username, password) = (username.into(), password.into());
-        self.set_authentication(move |user, pass| user == username && pass == password)
+        // Not `==`, which stops at the first byte that differs and so tells how many bytes of a wrong password are correct
+        self.set_authentication(move |user, pass| {
+            same(user.as_bytes(), username.as_bytes()) & same(pass.as_bytes(), password.as_bytes())
+        })
     }
 
     /// Sets the function that checks the username and the password of a client. It returns `true` to accept the
@@ -125,7 +129,7 @@ impl SocksReceiveHandler {
     /// Returns an error if the method is not private, see [`Authentication::is_private`].
     pub fn set_token(self, method: Authentication, token: impl Into<Vec<u8>>) -> io::Result<Self> {
         let token = token.into();
-        self.set_secret(method, move |sent| sent == token)
+        self.set_secret(method, move |sent| same(sent, &token))
     }
 
     /// Sets the private authentication method, and the function that checks the token of a client. It returns `true`
@@ -528,9 +532,27 @@ fn on_connect_failure(client: &Client, socks4: bool, error: io::Error, destinati
     reply(client, socks4, Err(error), destination);
 }
 
+fn same(first: &[u8], second: &[u8]) -> bool {
+    first.len() == second.len()
+        && first
+            .iter()
+            .zip(second)
+            .fold(0, |different, (a, b)| different | (a ^ b))
+            == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_bytes() {
+        assert!(same(b"", b""));
+        assert!(same(b"secret", b"secret"));
+        assert!(!same(b"secret", b"secreT"));
+        assert!(!same(b"secret", b"secrets"));
+        assert!(!same(b"", b"a"));
+    }
 
     #[test]
     fn settings() {
