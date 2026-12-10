@@ -54,6 +54,10 @@ impl SocksMessageHandler {
         socks_message_encoder::handle(message)
     }
 
+    pub(crate) fn has_remaining(&self) -> bool {
+        !self.buffer.is_empty()
+    }
+
     /// The bytes that came after the handshake.
     pub(crate) fn take_remaining(&mut self) -> BytesMut {
         self.buffer.split()
@@ -81,8 +85,9 @@ mod tests {
             handler.decode(ConnectionStatus::Socks5InitialRequest),
             Ok(Some(request))
         );
+        assert!(handler.has_remaining());
         assert_eq!(&handler.take_remaining()[..], b"GET");
-        assert!(handler.take_remaining().is_empty());
+        assert!(!handler.has_remaining());
     }
 
     #[test]
@@ -96,6 +101,6 @@ mod tests {
             matches!(error, DecoderError::UnsupportedVersion { .. }),
             "{error:?}"
         );
-        assert!(handler.take_remaining().is_empty());
+        assert!(!handler.has_remaining());
     }
 }

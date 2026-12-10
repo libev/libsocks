@@ -207,6 +207,10 @@ impl<N: ConnectNode> SocketClient<N> {
             }
         }
         channel.on_ready();
+        // The server may send data in the same packet as its last response; pass it through
+        if self.handler.has_remaining() {
+            channel.on_message_received(self.handler.take_remaining());
+        }
     }
 
     fn on_failure(&mut self, channel: &mut Channel, reason: &str) {
