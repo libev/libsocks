@@ -50,6 +50,39 @@ fn round_trip(status: ConnectionStatus, message: SocksMessage, bytes: &[u8]) {
 }
 
 #[test]
+fn socks4() {
+    round_trip(
+        ConnectionStatus::Socks4CommandRequest,
+        SocksMessage::Socks4CommandRequest {
+            command_type: SocksCommandType::Connect,
+            address: SocksAddress::Ipv4(Ipv4Addr::new(10, 0, 0, 1)),
+            port: 80,
+            user_id: "ada".into(),
+        },
+        b"\x04\x01\x00\x50\x0a\x00\x00\x01ada\x00",
+    );
+    round_trip(
+        ConnectionStatus::Socks4CommandRequest,
+        SocksMessage::Socks4CommandRequest {
+            command_type: SocksCommandType::Bind,
+            address: SocksAddress::Host("abc.test".into()),
+            port: 443,
+            user_id: String::new(),
+        },
+        b"\x04\x02\x01\xbb\x00\x00\x00\x01\x00abc.test\x00",
+    );
+    round_trip(
+        ConnectionStatus::Socks4CommandResponse,
+        SocksMessage::Socks4CommandResponse {
+            status: Socks4ResponseStatus::Success,
+            address: Ipv4Addr::LOCALHOST,
+            port: 1080,
+        },
+        b"\x00\x5a\x04\x38\x7f\x00\x00\x01",
+    );
+}
+
+#[test]
 fn socks5() {
     round_trip(
         ConnectionStatus::Socks5InitialRequest,
@@ -101,10 +134,76 @@ fn socks5() {
 }
 
 #[test]
+fn initial_request() {
+    let (message, _) = decode(
+        ConnectionStatus::InitialRequest,
+        b"\x04\x01\x00\x50\x0a\x00\x00\x01\x00",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        matches!(message, SocksMessage::Socks4CommandRequest { .. }),
+        "{message:?}"
+    );
+    let (message, _) = decode(ConnectionStatus::InitialRequest, b"\x05\x01\x00")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        message,
+        SocksMessage::Socks5InitialRequest {
+            methods: vec![Authentication::Missing]
+        }
+    );
+    assert!(matches!(
+        decode(ConnectionStatus::InitialRequest, b""),
+        Ok(None)
+    ));
+    let Err(cause) = decode(ConnectionStatus::InitialRequest, b"\x06") else {
+        panic!()
+    };
+    assert!(
+        matches!(cause, DecoderError::UnsupportedVersion { .. }),
+        "{cause:?}"
+    );
+}
+
+#[test]
+fn socks4_port_zero() {
+    assert!(
+        decode(
+            ConnectionStatus::Socks4CommandRequest,
+            b"\x04\x01\x00\x00\x0a\x00\x00\x01\x00"
+        )
+        .is_err()
+    );
+    let request = SocksMessage::Socks4CommandRequest {
+        command_type: SocksCommandType::Connect,
+        address: SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        user_id: String::new(),
+    };
+    assert!(encode(&request, &mut BytesMut::new()).is_err());
+}
+
+#[test]
 fn invalid_input() {
     assert!(decode(ConnectionStatus::Socks5InitialRequest, b"\x04\x01\x00").is_err());
     assert!(decode(ConnectionStatus::Socks5CommandRequest, b"\x05\x01\x00\x09").is_err());
+    assert!(
+        decode(
+            ConnectionStatus::Socks4CommandRequest,
+            &[&b"\x04\x01\x00\x50\x0a\x00\x00\x01"[..], &[b'a'; 256]].concat()
+        )
+        .is_err()
+    );
     let mut out = BytesMut::new();
+    let request = SocksMessage::Socks4CommandRequest {
+        command_type: SocksCommandType::Connect,
+        address: SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+        port: 1,
+        user_id: "a\0b".into(),
+    };
+    assert!(encode(&request, &mut out).is_err());
     let request = SocksMessage::Socks5CommandRequest {
         command_type: SocksCommandType::Connect,
         address: SocksAddress::Host("a".repeat(256)),
@@ -124,6 +223,20 @@ fn decoded(status: ConnectionStatus, message: &SocksMessage) -> SocksMessage {
     let (decoded, length) = decode(status, &bytes).unwrap().unwrap();
     assert_eq!(length, bytes.len());
     decoded
+}
+
+fn socks4_request(
+    command_type: SocksCommandType,
+    address: SocksAddress,
+    port: u16,
+    user_id: &str,
+) -> SocksMessage {
+    SocksMessage::Socks4CommandRequest {
+        command_type,
+        address,
+        port,
+        user_id: user_id.into(),
+    }
 }
 
 fn socks5_request(
@@ -146,12 +259,100 @@ fn socks5_response(status: Socks5ResponseStatus, address: SocksAddress, port: u1
     }
 }
 
+fn zero_byte(message: &SocksMessage) {
+    let error = encoded(message).unwrap_err();
+    assert!(
+        error.to_string().contains("may not contain a zero byte"),
+        "{error}"
+    );
+}
+
 fn invalid_field_length(message: &SocksMessage) {
     let error = encoded(message).unwrap_err();
     assert!(error.to_string().contains("longer than 255"), "{error}");
 }
 
 const PORTS: [u16; 3] = [1, 32769, 65535];
+
+#[test]
+fn socks4_command_response_decoder() {
+    for status in [
+        Socks4ResponseStatus::IdentdAuthFailure,
+        Socks4ResponseStatus::IdentdUnreachable,
+        Socks4ResponseStatus::RejectedOrFailed,
+        Socks4ResponseStatus::Success,
+    ] {
+        let message = SocksMessage::Socks4CommandResponse {
+            status,
+            address: Ipv4Addr::UNSPECIFIED,
+            port: 0,
+        };
+        assert_eq!(
+            decoded(ConnectionStatus::Socks4CommandResponse, &message),
+            message
+        );
+    }
+}
+
+#[test]
+fn socks4_command_request_encoder() {
+    let ipv4 = SocksAddress::Ipv4(Ipv4Addr::LOCALHOST);
+    let host = |host: &str| SocksAddress::Host(host.into());
+    assert!(
+        encoded(&socks4_request(
+            SocksCommandType::Connect,
+            ipv4.clone(),
+            8008,
+            "user"
+        ))
+        .is_ok()
+    );
+    assert!(
+        encoded(&socks4_request(
+            SocksCommandType::Connect,
+            host("unix://uds.sock"),
+            8008,
+            "user"
+        ))
+        .is_ok()
+    );
+    zero_byte(&socks4_request(
+        SocksCommandType::Connect,
+        ipv4,
+        8008,
+        "use\0r",
+    ));
+    zero_byte(&socks4_request(
+        SocksCommandType::Connect,
+        host("unix://uds.sock"),
+        8008,
+        "use\0r",
+    ));
+    zero_byte(&socks4_request(
+        SocksCommandType::Connect,
+        host("unix://uds\0.sock"),
+        8008,
+        "user",
+    ));
+}
+
+#[test]
+fn socks4_command_request_decoder() {
+    for command_type in [SocksCommandType::Bind, SocksCommandType::Connect] {
+        for port in PORTS {
+            let message = socks4_request(
+                command_type,
+                SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+                port,
+                "test",
+            );
+            assert_eq!(
+                decoded(ConnectionStatus::Socks4CommandRequest, &message),
+                message
+            );
+        }
+    }
+}
 
 #[test]
 fn initial_request_encoding_accepts_max_number_of_auth_methods() {
@@ -377,6 +578,13 @@ fn decoder_errors() {
         ),
         DecoderError::UnsupportedVersion { .. }
     ));
+    assert!(matches!(
+        error(
+            ConnectionStatus::Socks4CommandResponse,
+            b"\x01\x5a\x00\x00\x00\x00\x00\x00"
+        ),
+        DecoderError::UnsupportedVersion { .. }
+    ));
     // An unknown address type
     assert!(matches!(
         error(ConnectionStatus::Socks5CommandRequest, b"\x05\x01\x00\x09"),
@@ -386,7 +594,20 @@ fn decoder_errors() {
         error(ConnectionStatus::Socks5CommandResponse, b"\x05\x00\x00\x09"),
         DecoderError::UnsupportedAddressType { .. }
     ));
-    // Invalid values: text that is not UTF-8
+    // A field that is too long
+    let long_user_id = [&b"\x04\x01\x00\x50\x0a\x00\x00\x01"[..], &[b'a'; 256]].concat();
+    assert!(matches!(
+        error(ConnectionStatus::Socks4CommandRequest, &long_user_id),
+        DecoderError::FieldTooLong { .. }
+    ));
+    // Invalid values: the port 0, and text that is not UTF-8
+    assert!(matches!(
+        error(
+            ConnectionStatus::Socks4CommandRequest,
+            b"\x04\x01\x00\x00\x0a\x00\x00\x01\x00"
+        ),
+        DecoderError::InvalidValue { .. }
+    ));
     assert!(matches!(
         error(
             ConnectionStatus::Socks5PasswordAuthRequest,

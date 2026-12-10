@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-//! This open source library implements the SOCKS5 protocol for libev. It provides the encoder, the decoder and their
-//! related message types.
+//! This open source library implements the SOCKS4, SOCKS4a and SOCKS5 protocols for libev. It provides the encoder,
+//! the decoder and their related message types.
 
-/// Entities representing the objects of the protocol, like addresses.
+/// Entities representing the objects of the protocol, like addresses and versions.
 pub mod entities;
 /// The errors of the decoder.
 pub mod errors;

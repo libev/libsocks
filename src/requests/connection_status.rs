@@ -14,10 +14,19 @@
  * limitations under the License.
  */
 
+use crate::entities::SocksVersion;
+
 /// Represents the message that is expected next on a connection. Used by [`decode`](crate::handle::decode) to know which
 /// message to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConnectionStatus {
+    /// The first request to a server, a SOCKS4a command request or a SOCKS5 initial request. The version is
+    /// detected from the first byte.
+    InitialRequest,
+    /// A SOCKS4a `CONNECT` or `BIND` request.
+    Socks4CommandRequest,
+    /// A SOCKS4a response.
+    Socks4CommandResponse,
     /// An initial SOCKS5 authentication method selection request.
     Socks5InitialRequest,
     /// An initial SOCKS5 authentication method selection response.
@@ -30,4 +39,16 @@ pub enum ConnectionStatus {
     Socks5CommandRequest,
     /// A response to a SOCKS5 request detail message.
     Socks5CommandResponse,
+}
+
+impl ConnectionStatus {
+    /// Returns the protocol version of the expected message, [`SocksVersion::Unknown`] for
+    /// [`InitialRequest`](Self::InitialRequest).
+    pub fn version(self) -> SocksVersion {
+        match self {
+            Self::Socks4CommandRequest | Self::Socks4CommandResponse => SocksVersion::Socks4a,
+            Self::InitialRequest => SocksVersion::Unknown,
+            _ => SocksVersion::Socks5,
+        }
+    }
 }

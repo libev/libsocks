@@ -15,6 +15,7 @@
  */
 
 mod connection_status;
+mod socks4_response_status;
 mod socks5_response_status;
 mod socks_command_type;
 mod socks_message;
@@ -22,6 +23,7 @@ mod socks_message;
 pub use connection_status::ConnectionStatus;
 pub use socks_command_type::SocksCommandType;
 pub use socks_message::SocksMessage;
+pub use socks4_response_status::Socks4ResponseStatus;
 pub use socks5_response_status::Socks5ResponseStatus;
 
 #[cfg(test)]
