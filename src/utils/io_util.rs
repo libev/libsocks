@@ -52,7 +52,7 @@ fn string(input: &mut &[u8], length: usize, field: &str) -> Result<String, ReadE
     })
 }
 
-pub(crate) fn prefixed_string(input: &mut &[u8], field: &str) -> Result<String, ReadError> {
+pub(crate) fn unpack_string(input: &mut &[u8], field: &str) -> Result<String, ReadError> {
     let length = input.try_get_u8()? as usize;
     string(input, length, field)
 }
@@ -77,7 +77,7 @@ pub(crate) fn c_string(input: &mut &[u8], field: &'static str) -> Result<String,
 pub(crate) fn address(input: &mut &[u8]) -> Result<SocksAddress, ReadError> {
     match AddressType::from_code(input.try_get_u8()?) {
         AddressType::Ipv4 => Ok(SocksAddress::Ipv4(Ipv4Addr::from(input.try_get_u32()?))),
-        AddressType::Host => host_address(prefixed_string(input, "address")?),
+        AddressType::Host => host_address(unpack_string(input, "address")?),
         AddressType::Ipv6 => Ok(SocksAddress::Ipv6(Ipv6Addr::from(input.try_get_u128()?))),
         kind => Err(DecoderError::UnsupportedAddressType { code: kind.code() }.into()),
     }
@@ -126,7 +126,7 @@ pub(crate) fn put_c_string(out: &mut BytesMut, field: &str, value: &str) -> io::
 }
 
 pub(crate) fn put_address(out: &mut BytesMut, address: &SocksAddress) -> io::Result<()> {
-    out.put_u8(address.kind().code());
+    out.put_u8(address.address_type().code());
     match address {
         SocksAddress::Ipv4(ip) => out.put_slice(&ip.octets()),
         // The length of the host in ASCII, as it is sent

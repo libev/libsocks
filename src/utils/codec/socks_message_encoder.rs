@@ -51,13 +51,13 @@ fn handle_internally(message: &SocksMessage, mut out: BytesMut) -> io::Result<By
             socks5_initial_response(&mut out, *method)
         }
         SocksMessage::Socks5PasswordAuthRequest { username, password } => {
-            socks5_password_auth_request(&mut out, username, password.expose_secret())
+            socks5_password_auth_request(&mut out, username, password.value())
         }
         SocksMessage::Socks5PasswordAuthResponse { status } => {
             socks5_password_auth_response(&mut out, *status)
         }
         SocksMessage::Socks5PrivateAuthRequest { token } => {
-            socks5_private_auth_request(&mut out, token.expose_secret())
+            socks5_private_auth_request(&mut out, token.value())
         }
         SocksMessage::Socks5PrivateAuthResponse { status } => {
             socks5_private_auth_response(&mut out, *status)

@@ -20,7 +20,7 @@ use crate::handle::SocksMessageHandler;
 use crate::interactions::{Authentication, PrivacyLevel, SecurityContext, authentication, gssapi};
 use crate::requests::socket_connection::{
     AddressFilter, Client, LookupClient, MAX_PENDING_SIZE, SocketConnection, SocketManager,
-    encrypt, open_connection, remote, reply,
+    address, encrypt, open_connection, reply,
 };
 use crate::requests::wrapper::{ContextFactory, SharedContext, Wrapper};
 use crate::requests::{
@@ -122,7 +122,9 @@ impl SocksReceiveHandler {
     pub fn set_password(self, username: impl Into<Vec<u8>>, password: impl Into<Vec<u8>>) -> Self {
         let (username, password) = (username.into(), password.into());
         // Not `==`, which stops at the first byte that differs and so tells how many bytes of a wrong password are correct
-        self.set_authentication(move |user, pass| same(user, &username) & same(pass, &password))
+        self.set_authentication(move |user, pass| {
+            matches(user, &username) & matches(pass, &password)
+        })
     }
 
     /// Sets the function that checks the username and the password of a client. It returns `true` to accept the
@@ -142,7 +144,7 @@ impl SocksReceiveHandler {
     /// Returns an error if the method is not private, see [`Authentication::is_private`].
     pub fn set_token(self, method: Authentication, token: impl Into<Vec<u8>>) -> io::Result<Self> {
         let token = token.into();
-        self.set_secret(method, move |sent| same(sent, &token))
+        self.set_secret(method, move |sent| matches(sent, &token))
     }
 
     /// Sets the private authentication method, and the function that checks the token of a client. It returns `true`
@@ -294,16 +296,11 @@ impl SocksReceiveHandler {
                     .await?
             }
             SocksMessage::Socks5PasswordAuthRequest { username, password } => {
-                self.socks5_password_auth_request(
-                    channel,
-                    client,
-                    &username,
-                    password.expose_secret(),
-                )
-                .await?
+                self.socks5_password_auth_request(channel, client, &username, password.value())
+                    .await?
             }
             SocksMessage::Socks5PrivateAuthRequest { token } => {
-                self.socks5_private_auth_request(channel, client, token.expose_secret())
+                self.socks5_private_auth_request(channel, client, token.value())
                     .await?
             }
             SocksMessage::Socks5GssapiMessage {
@@ -658,14 +655,14 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocksReceiveHandler {
             Err(error) => {
                 warn!(
                     "{} socks5 got a message that is not protected, closing: {error}",
-                    remote(channel.thread_channel())
+                    address(channel.thread_channel())
                 );
                 channel.close();
                 return Ok(());
             }
         };
         if self.status.is_some() {
-            let client = remote(channel.thread_channel());
+            let client = address(channel.thread_channel());
             self.handler.receive(data);
             while let Some(status) = self.status {
                 match self.handler.decode(status) {
@@ -692,7 +689,7 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocksReceiveHandler {
         if !self.manager.send(data) {
             warn!(
                 "{} sent more than {MAX_PENDING_SIZE} bytes before the destination was connected, closing",
-                remote(channel.thread_channel())
+                address(channel.thread_channel())
             );
             channel.close();
         }
@@ -735,12 +732,12 @@ fn on_connect_failure(
 ) {
     warn!(
         "{} failed to connect to {destination}: {error}",
-        remote(client)
+        address(client)
     );
     reply(client, socks4, Err(error), wrapper);
 }
 
-fn same(first: &[u8], second: &[u8]) -> bool {
+fn matches(first: &[u8], second: &[u8]) -> bool {
     first.len() == second.len()
         && first
             .iter()
@@ -755,11 +752,11 @@ mod tests {
 
     #[test]
     fn same_bytes() {
-        assert!(same(b"", b""));
-        assert!(same(b"secret", b"secret"));
-        assert!(!same(b"secret", b"secreT"));
-        assert!(!same(b"secret", b"secrets"));
-        assert!(!same(b"", b"a"));
+        assert!(matches(b"", b""));
+        assert!(matches(b"secret", b"secret"));
+        assert!(!matches(b"secret", b"secreT"));
+        assert!(!matches(b"secret", b"secrets"));
+        assert!(!matches(b"", b"a"));
     }
 
     #[test]

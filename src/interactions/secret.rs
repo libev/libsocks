@@ -33,20 +33,20 @@ impl<T: Zeroize> Secret<T> {
     }
 
     /// Returns the value.
-    pub fn expose_secret(&self) -> &T {
+    pub fn value(&self) -> &T {
         self.value.expose_secret()
     }
 }
 
 impl<T: Zeroize + Clone> Clone for Secret<T> {
     fn clone(&self) -> Self {
-        Self::new(self.expose_secret().clone())
+        Self::new(self.value().clone())
     }
 }
 
 impl<T: Zeroize + PartialEq> PartialEq for Secret<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.expose_secret() == other.expose_secret()
+        self.value() == other.value()
     }
 }
 

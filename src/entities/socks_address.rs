@@ -50,7 +50,7 @@ impl fmt::Display for SocksAddress {
 
 impl SocksAddress {
     /// Returns the type of this address.
-    pub fn kind(&self) -> AddressType {
+    pub fn address_type(&self) -> AddressType {
         match self {
             Self::Ipv4(_) => AddressType::Ipv4,
             Self::Host(_) => AddressType::Host,

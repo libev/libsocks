@@ -293,14 +293,14 @@ impl<N: ConnectNode> SocketClient<N> {
         self.status = Status::Failed;
         self.done.store(true, Ordering::Release);
         self.pending.clear();
-        let error = SocketConnectError::new(self.error_message(channel, reason));
+        let error = SocketConnectError::new(self.message(channel, reason));
         channel.on_generic_event(Box::new(ErrorEvent::new(error)));
         if close {
             channel.close();
         }
     }
 
-    fn error_message(&self, channel: &Channel, reason: &str) -> String {
+    fn message(&self, channel: &Channel, reason: &str) -> String {
         let proxy = channel
             .remote_address()
             .map_or_else(|| String::from("?"), |address| address.to_string());
