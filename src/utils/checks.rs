@@ -26,13 +26,3 @@ pub(crate) fn not_longer(field: &str, length: usize) -> io::Result<()> {
     }
     Ok(())
 }
-
-pub(crate) fn check_ascii(field: &str, value: &str) -> io::Result<()> {
-    if !value.is_ascii() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{field} must be ASCII"),
-        ));
-    }
-    Ok(())
-}

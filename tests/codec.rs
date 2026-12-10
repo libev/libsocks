@@ -399,8 +399,8 @@ fn initial_request_encoding_accepts_max_number_of_auth_methods() {
 #[test]
 fn password_auth_request_encoding_checks_the_length() {
     let request = |username: usize, password: usize| SocksMessage::Socks5PasswordAuthRequest {
-        username: "a".repeat(username),
-        password: Secret::new("a".repeat(password)),
+        username: vec![b'a'; username],
+        password: Secret::new(vec![b'a'; password]),
     };
     assert!(encoded(&request(255, 4)).is_ok());
     assert!(encoded(&request(4, 255)).is_ok());
@@ -671,7 +671,7 @@ fn decoder_errors() {
         error(ConnectionStatus::Socks4CommandRequest, &long_user_id),
         DecoderError::FieldTooLong { .. }
     ));
-    // Invalid values: the port 0, and text that is not UTF-8
+    // Invalid values: the port 0, an empty password, and text that is not UTF-8
     assert!(matches!(
         error(
             ConnectionStatus::Socks4CommandRequest,
@@ -842,27 +842,38 @@ fn initial_request_methods() {
     ));
 }
 
-// ASCII only
+// RFC 1929 allows any bytes, from 1 to 255 of them
 #[test]
-fn password_auth_request_is_ascii() {
-    let request = |username: &str, password: &str| SocksMessage::Socks5PasswordAuthRequest {
-        username: username.into(),
-        password: Secret::new(password.into()),
+fn password_auth_request_bytes() {
+    let request = |username: &[u8], password: &[u8]| SocksMessage::Socks5PasswordAuthRequest {
+        username: username.to_vec(),
+        password: Secret::new(password.to_vec()),
     };
-    assert!(encoded(&request("username", "password")).is_ok());
+    let any = request("παράδειγμα".as_bytes(), &[0x00, 0xff]);
+    assert_eq!(
+        decoded(ConnectionStatus::Socks5PasswordAuthRequest, &any),
+        any
+    );
     for (username, password, field) in [
-        ("παράδειγμα.δοκιμή", "password", "username"),
-        ("username", "παράδειγμα.δοκιμή", "password"),
+        (&b""[..], &b"pw"[..], "username"),
+        (&b"ada"[..], &b""[..], "password"),
     ] {
         let error = encoded(&request(username, password)).unwrap_err();
-        assert_eq!(error.to_string(), format!("{field} must be ASCII"));
+        assert_eq!(error.to_string(), format!("{field} may not be empty"));
     }
+    assert!(matches!(
+        decode(
+            ConnectionStatus::Socks5PasswordAuthRequest,
+            b"\x01\x00\x02pw"
+        ),
+        Err(DecoderError::InvalidValue { .. })
+    ));
 }
 
 // Fields of 255 bytes: a length above 127 is not read as negative
 #[test]
 fn long_fields_decode() {
-    let long = "a".repeat(255);
+    let long = vec![b'a'; 255];
     let request = SocksMessage::Socks5PasswordAuthRequest {
         username: long.clone(),
         password: Secret::new(long.clone()),

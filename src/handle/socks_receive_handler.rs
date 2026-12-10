@@ -37,7 +37,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-type PasswordAuthentication = dyn Fn(&str, &str) -> bool + Send + Sync;
+type PasswordAuthentication = dyn Fn(&[u8], &[u8]) -> bool + Send + Sync;
 type TokenVerifier = dyn Fn(&[u8]) -> bool + Send + Sync;
 
 type Channel = BufferedChannel<BytesMut, BytesMut>;
@@ -100,23 +100,22 @@ impl SocksReceiveHandler {
         }
     }
 
-    /// Sets the username and the password that a client has to send, with username-password authentication.
+    /// Sets the username and the password that a client has to send, with username-password authentication. They
+    /// may hold any bytes.
     ///
     /// They are compared in constant time. Replaces the function of
     /// [`set_authentication`](Self::set_authentication).
-    pub fn set_password(self, username: impl Into<String>, password: impl Into<String>) -> Self {
+    pub fn set_password(self, username: impl Into<Vec<u8>>, password: impl Into<Vec<u8>>) -> Self {
         let (username, password) = (username.into(), password.into());
         // Not `==`, which stops at the first byte that differs and so tells how many bytes of a wrong password are correct
-        self.set_authentication(move |user, pass| {
-            same(user.as_bytes(), username.as_bytes()) & same(pass.as_bytes(), password.as_bytes())
-        })
+        self.set_authentication(move |user, pass| same(user, &username) & same(pass, &password))
     }
 
     /// Sets the function that checks the username and the password of a client. It returns `true` to accept the
     /// client.
     pub fn set_authentication(
         mut self,
-        authentication: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
+        authentication: impl Fn(&[u8], &[u8]) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.authentication = Some(Arc::new(authentication));
         self
@@ -334,8 +333,8 @@ impl SocksReceiveHandler {
         &mut self,
         channel: &mut Channel,
         client: &str,
-        username: &str,
-        password: &str,
+        username: &[u8],
+        password: &[u8],
     ) -> io::Result<()> {
         let allowed = self
             .authentication
@@ -570,7 +569,9 @@ mod tests {
         assert!(handler.has_authentication());
         let authenticate = handler.authentication.as_ref().unwrap();
         assert!(
-            authenticate("ada", "pw") && !authenticate("ada", "bad") && !authenticate("eve", "pw")
+            authenticate(b"ada", b"pw")
+                && !authenticate(b"ada", b"bad")
+                && !authenticate(b"eve", b"pw")
         );
         let allowed = handler.address_filter.as_ref().unwrap();
         assert!(

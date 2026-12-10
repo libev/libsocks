@@ -135,18 +135,18 @@ fn socks5_initial_response(out: &mut BytesMut, method: Authentication) -> io::Re
 
 fn socks5_password_auth_request(
     out: &mut BytesMut,
-    username: &str,
-    password: &str,
+    username: &[u8],
+    password: &[u8],
 ) -> io::Result<()> {
-    // ASCII only. The message does not tell the value, it may be a password
+    // RFC 1929 allows any bytes, from 1 to 255 of them
     for (field, value) in [("username", username), ("password", password)] {
-        if !value.is_ascii() {
-            return Err(invalid(format!("{field} must be ASCII")));
+        if value.is_empty() {
+            return Err(invalid(format!("{field} may not be empty")));
         }
     }
     out.put_u8(1);
-    put_prefixed(out, "username", username.as_bytes())?;
-    put_prefixed(out, "password", password.as_bytes())
+    put_prefixed(out, "username", username)?;
+    put_prefixed(out, "password", password)
 }
 
 fn socks5_password_auth_response(
