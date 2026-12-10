@@ -15,7 +15,7 @@
  */
 
 use crate::entities::{SocksAddress, SocksVersion};
-use crate::interactions::{Authentication, Secret, authentication};
+use crate::interactions::{Authentication, Secret, authentication, gssapi};
 use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus, SocksCommandType};
 use std::net::Ipv4Addr;
 
@@ -80,6 +80,14 @@ pub enum SocksMessage {
     Socks5PrivateAuthResponse {
         /// The status of this response.
         status: authentication::Status,
+    },
+    /// A SOCKS5 subnegotiation message for GSS-API authentication, as defined in
+    /// [RFC 1961](https://www.rfc-editor.org/rfc/rfc1961). Both sides send the same messages.
+    Socks5GssapiMessage {
+        /// The type of this message.
+        message_type: gssapi::MessageType,
+        /// The token of this message, empty for [`Abort`](gssapi::MessageType::Abort).
+        token: Vec<u8>,
     },
     /// A SOCKS5 request detail message, as defined in
     /// [section 4 of RFC 1928](https://www.rfc-editor.org/rfc/rfc1928#section-4).

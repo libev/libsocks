@@ -894,3 +894,38 @@ fn long_fields_decode() {
         response
     );
 }
+
+// RFC 1961: an abort has no length and no token
+#[test]
+fn gssapi_messages() {
+    let message = |message_type, token: &[u8]| SocksMessage::Socks5GssapiMessage {
+        message_type,
+        token: token.to_vec(),
+    };
+    round_trip(
+        ConnectionStatus::Socks5GssapiMessage,
+        message(gssapi::MessageType::Authentication, b"token"),
+        b"\x01\x01\x00\x05token",
+    );
+    round_trip(
+        ConnectionStatus::Socks5GssapiMessage,
+        message(gssapi::MessageType::Encapsulation, b""),
+        b"\x01\x03\x00\x00",
+    );
+    round_trip(
+        ConnectionStatus::Socks5GssapiMessage,
+        message(gssapi::MessageType::Abort, b""),
+        b"\x01\xff",
+    );
+    // Another version, an unknown type, and a token that does not fit the length
+    assert!(matches!(
+        decode(ConnectionStatus::Socks5GssapiMessage, b"\x05\x01\x00\x00"),
+        Err(DecoderError::UnsupportedVersion { .. })
+    ));
+    assert!(matches!(
+        decode(ConnectionStatus::Socks5GssapiMessage, b"\x01\x04\x00\x00"),
+        Err(DecoderError::InvalidValue { .. })
+    ));
+    assert!(encoded(&message(gssapi::MessageType::Unknown(4), b"")).is_err());
+    assert!(encoded(&message(gssapi::MessageType::Protection, &[0; 65536])).is_err());
+}

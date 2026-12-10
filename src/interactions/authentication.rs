@@ -23,7 +23,7 @@ use std::fmt;
 pub enum Authentication {
     /// No authentication is required.
     Missing,
-    /// GSSAPI authentication.
+    /// GSS-API authentication, as defined in [RFC 1961](https://www.rfc-editor.org/rfc/rfc1961).
     Gssapi,
     /// Username-password authentication, as defined in [RFC 1929](https://www.rfc-editor.org/rfc/rfc1929).
     Password,

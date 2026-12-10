@@ -73,6 +73,7 @@ fn handle_internally(
         ConnectionStatus::Socks5PasswordAuthResponse => socks5_password_auth_response(input),
         ConnectionStatus::Socks5PrivateAuthRequest => socks5_private_auth_request(input),
         ConnectionStatus::Socks5PrivateAuthResponse => socks5_private_auth_response(input),
+        ConnectionStatus::Socks5GssapiMessage => socks5_gssapi_message(input),
         ConnectionStatus::Socks5CommandRequest => socks5_command_request(input),
         ConnectionStatus::Socks5CommandResponse => socks5_command_response(input),
     }
@@ -196,6 +197,29 @@ fn socks5_private_auth_response(input: &mut &[u8]) -> Result<SocksMessage, ReadE
     check_version(input, 1, "authentication")?;
     Ok(SocksMessage::Socks5PrivateAuthResponse {
         status: authentication::Status::from_code(input.try_get_u8()?),
+    })
+}
+
+fn socks5_gssapi_message(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+    check_version(input, 1, "authentication")?;
+    let message_type = gssapi::MessageType::from_code(input.try_get_u8()?);
+    let token = match message_type {
+        // An abort has no length and no token
+        gssapi::MessageType::Abort => Vec::new(),
+        gssapi::MessageType::Unknown(code) => {
+            return Err(DecoderError::InvalidValue {
+                message: format!("GSS-API message type {code} is not supported"),
+            }
+            .into());
+        }
+        _ => {
+            let length = input.try_get_u16()? as usize;
+            take(input, length)?.to_vec()
+        }
+    };
+    Ok(SocksMessage::Socks5GssapiMessage {
+        message_type,
+        token,
     })
 }
 

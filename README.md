@@ -61,6 +61,7 @@ The handler provides a set of settings for the authentication, the destinations 
   function that checks them
 * `set_token` and `set_secret` - Choose the token of a private authentication method, or the function
   that checks it
+* `set_gssapi` - Choose the GSS-API security context of each connection and the protection level the clients need
 * `set_address_filter` - Choose which addresses the server may connect to
 * `set_connect_timeout` and `set_idle_timeout` - Choose how long a destination may take to connect, and how long a
   connection may stay idle

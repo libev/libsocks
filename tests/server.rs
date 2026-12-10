@@ -679,6 +679,160 @@ fn the_send_handler_authenticates_with_a_private_method() {
     manager.shutdown();
 }
 
+/// A context that is established after one token of each side, and that marks the protected messages.
+#[derive(Default)]
+struct MarkedContext {
+    first: &'static [u8],
+    established: bool,
+}
+
+impl SecurityContext for MarkedContext {
+    fn process(&mut self, token: Option<&[u8]>) -> io::Result<Option<Vec<u8>>> {
+        match token {
+            None => Ok(Some(self.first.to_vec())),
+            Some(b"hello") => {
+                self.established = true;
+                Ok(Some(b"welcome".to_vec()))
+            }
+            Some(b"welcome") => {
+                self.established = true;
+                Ok(None)
+            }
+            Some(_) => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "wrong token",
+            )),
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        self.established
+    }
+
+    fn encrypt(&mut self, confidential: bool, message: &[u8]) -> io::Result<Vec<u8>> {
+        Ok([&[if confidential { b'c' } else { b'i' }], message].concat())
+    }
+
+    fn decrypt(&mut self, token: &[u8]) -> io::Result<Vec<u8>> {
+        match token.split_first() {
+            Some((b'c' | b'i', message)) => Ok(message.to_vec()),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not protected")),
+        }
+    }
+}
+
+fn marked_context(
+    first: &'static [u8],
+) -> impl Fn() -> io::Result<Box<dyn SecurityContext>> + Send + Sync + 'static {
+    move || {
+        Ok(Box::new(MarkedContext {
+            first,
+            established: false,
+        }))
+    }
+}
+
+// A message that is protected with confidentiality
+fn encrypted(data: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(data.len() + 1).unwrap().to_be_bytes();
+    [&[0x01, 0x03], &length[..], b"c", data].concat()
+}
+
+#[test]
+fn socks5_gssapi_authentication() {
+    let (manager, proxy) = start(
+        SocksReceiveHandler::new()
+            .set_gssapi(marked_context(b""), PrivacyLevel::Confidentiality)
+            .unwrap(),
+    );
+    let destination = echo();
+
+    // The client asks for integrity and gets confidentiality, then every message is protected
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x02\x00\x01", b"\x05\x01");
+    exchange(
+        &mut stream,
+        b"\x01\x01\x00\x05hello",
+        b"\x01\x01\x00\x07welcome",
+    );
+    exchange(
+        &mut stream,
+        b"\x01\x02\x00\x02i\x01",
+        b"\x01\x02\x00\x02i\x02",
+    );
+    // The reply is protected too
+    exchange(
+        &mut stream,
+        &encrypted(&socks5_connect(destination)),
+        &encrypted(&success(destination)),
+    );
+    exchange(&mut stream, &encrypted(b"ping"), &encrypted(b"ping"));
+
+    // A wrong token, and data that is not protected
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x01", b"\x05\x01");
+    exchange(&mut stream, b"\x01\x01\x00\x03bad", b"\x01\xff");
+    assert!(closed_by_peer(&mut stream));
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x01", b"\x05\x01");
+    exchange(
+        &mut stream,
+        b"\x01\x01\x00\x05hello",
+        b"\x01\x01\x00\x07welcome",
+    );
+    exchange(
+        &mut stream,
+        b"\x01\x02\x00\x02c\x02",
+        b"\x01\x02\x00\x02i\x02",
+    );
+    stream.write_all(&socks5_connect(destination)).unwrap();
+    assert!(closed_by_peer(&mut stream));
+
+    // Only GSS-API is accepted
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\xff");
+    assert!(closed_by_peer(&mut stream));
+    assert!(
+        SocksReceiveHandler::new()
+            .set_gssapi(marked_context(b""), PrivacyLevel::Unknown(4))
+            .is_err()
+    );
+    manager.shutdown();
+}
+
+#[test]
+fn the_send_handler_authenticates_with_gssapi() {
+    let (manager, proxy) = start(
+        SocksReceiveHandler::new()
+            .set_gssapi(marked_context(b""), PrivacyLevel::Confidentiality)
+            .unwrap(),
+    );
+    let destination = echo();
+    let handler = Socks5SendHandler::new(destination)
+        .set_gssapi(marked_context(b"hello"), PrivacyLevel::Integrity)
+        .unwrap();
+    assert_eq!(handler.authentication(), "gssapi");
+    assert_eq!(
+        through_the_proxy(handler, proxy),
+        ["connected", "ready", "data ping", "disconnect"]
+    );
+    let handler = Socks5SendHandler::new(destination)
+        .set_gssapi(marked_context(b"bad"), PrivacyLevel::Integrity)
+        .unwrap();
+    let seen = through_the_proxy(handler, proxy);
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen[0].ends_with("the server rejected the GSS-API authentication"),
+        "{seen:?}"
+    );
+    assert!(
+        Socks5SendHandler::new(destination)
+            .set_gssapi(marked_context(b""), PrivacyLevel::Unknown(4))
+            .is_err()
+    );
+    manager.shutdown();
+}
+
 #[test]
 fn idle_timeout() {
     // The destination accepts the connection and says nothing

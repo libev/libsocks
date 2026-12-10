@@ -16,6 +16,7 @@
 
 use crate::entities::Destination;
 use crate::requests::SocksMessage;
+use crate::requests::wrapper::Wrapper;
 use std::fmt::Debug;
 
 /// Leads the handshake of one protocol, one request after the other.
@@ -34,6 +35,16 @@ pub(crate) trait ConnectNode: Debug + Clone + Send + Sync + 'static {
         destination: &Destination,
         response: SocksMessage,
     ) -> Result<Option<SocksMessage>, String>;
+
+    /// Returns the request that follows the one that was sent, with no response between them.
+    fn next_packet(&mut self) -> Option<SocksMessage> {
+        None
+    }
+
+    /// Returns the wrapper of the messages, once the protection level is agreed.
+    fn wrapper(&self) -> Option<Wrapper> {
+        None
+    }
 
     fn is_done(&self) -> bool;
 }
