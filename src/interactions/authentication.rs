@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//! The authentication methods of SOCKS5.
+//! The authentication methods of SOCKS5, and the status of their subnegotiation.
 
 use std::fmt;
 
@@ -76,5 +76,52 @@ impl fmt::Display for Authentication {
             Self::Private(_) => write!(f, "PRIVATE_{code}({code})"),
             Self::Unknown(_) => write!(f, "UNKNOWN({code})"),
         }
+    }
+}
+
+/// The status of a SOCKS5 password authentication response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Status {
+    /// The authentication succeeded.
+    Success,
+    /// The authentication failed.
+    Failure,
+    /// A status that is not defined by the protocol, with its code.
+    Unknown(u8),
+}
+
+impl Status {
+    /// Returns the status that corresponds to the specified code, as defined in the protocol specification.
+    pub fn from_code(code: u8) -> Self {
+        match code {
+            0x00 => Self::Success,
+            0xFF => Self::Failure,
+            other => Self::Unknown(other),
+        }
+    }
+
+    /// Returns the code of this status, as defined in the protocol specification.
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Success => 0x00,
+            Self::Failure => 0xFF,
+            Self::Unknown(code) => code,
+        }
+    }
+
+    /// Returns `true` if and only if this status is [`Success`](Self::Success).
+    pub fn is_ok(self) -> bool {
+        self == Self::Success
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Success => "SUCCESS",
+            Self::Failure => "FAILURE",
+            Self::Unknown(_) => "UNKNOWN",
+        };
+        write!(f, "{name}({})", self.code())
     }
 }

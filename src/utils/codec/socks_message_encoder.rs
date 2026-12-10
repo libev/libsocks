@@ -38,6 +38,12 @@ fn handle_internally(message: &SocksMessage, mut out: BytesMut) -> io::Result<By
         SocksMessage::Socks5InitialResponse { method } => {
             socks5_initial_response(&mut out, *method)
         }
+        SocksMessage::Socks5PasswordAuthRequest { username, password } => {
+            socks5_password_auth_request(&mut out, username, password)
+        }
+        SocksMessage::Socks5PasswordAuthResponse { status } => {
+            socks5_password_auth_response(&mut out, *status)
+        }
         SocksMessage::Socks5CommandRequest {
             command_type,
             address,
@@ -65,6 +71,31 @@ fn socks5_initial_request(out: &mut BytesMut, methods: &[Authentication]) -> io:
 fn socks5_initial_response(out: &mut BytesMut, method: Authentication) -> io::Result<()> {
     out.put_u8(5);
     out.put_u8(method.code());
+    Ok(())
+}
+
+fn socks5_password_auth_request(
+    out: &mut BytesMut,
+    username: &str,
+    password: &str,
+) -> io::Result<()> {
+    // ASCII only. The message does not tell the value, it may be a password
+    for (field, value) in [("username", username), ("password", password)] {
+        if !value.is_ascii() {
+            return Err(invalid(format!("{field} must be ASCII")));
+        }
+    }
+    out.put_u8(1);
+    put_prefixed(out, "username", username.as_bytes())?;
+    put_prefixed(out, "password", password.as_bytes())
+}
+
+fn socks5_password_auth_response(
+    out: &mut BytesMut,
+    status: authentication::Status,
+) -> io::Result<()> {
+    out.put_u8(1);
+    out.put_u8(status.code());
     Ok(())
 }
 

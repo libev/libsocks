@@ -22,6 +22,10 @@ pub enum ConnectionStatus {
     Socks5InitialRequest,
     /// An initial SOCKS5 authentication method selection response.
     Socks5InitialResponse,
+    /// A SOCKS5 subnegotiation request for username-password authentication.
+    Socks5PasswordAuthRequest,
+    /// A SOCKS5 subnegotiation response for username-password authentication.
+    Socks5PasswordAuthResponse,
     /// A SOCKS5 request detail message.
     Socks5CommandRequest,
     /// A response to a SOCKS5 request detail message.
