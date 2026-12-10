@@ -18,7 +18,9 @@ use crate::entities::*;
 use crate::errors::DecoderError;
 use crate::interactions::*;
 use crate::requests::*;
-use crate::utils::io_util::{address, c_string, check_version, prefixed_string, take};
+use crate::utils::io_util::{
+    address, c_string, check_version, host_address, prefixed_string, take,
+};
 use bytes::{Buf, TryGetError};
 use std::net::Ipv4Addr;
 
@@ -110,7 +112,7 @@ fn socks4_command_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> 
     // Check for the SOCKS4a protocol marker 0.0.0.x, where x is not 0. The host name follows the user ID
     let octets = ip.octets();
     let address = if octets[..3] == [0, 0, 0] && octets[3] != 0 {
-        SocksAddress::Host(c_string(input, "address")?)
+        host_address(c_string(input, "address")?)?
     } else {
         SocksAddress::Ipv4(ip)
     };

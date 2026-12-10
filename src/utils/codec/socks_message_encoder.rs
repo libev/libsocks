@@ -18,7 +18,7 @@ use crate::entities::*;
 use crate::interactions::*;
 use crate::requests::*;
 use crate::utils::helpers::invalid;
-use crate::utils::io_util::{put_address, put_c_string, put_prefixed};
+use crate::utils::io_util::{ascii_host, put_address, put_c_string, put_prefixed};
 use bytes::{BufMut, BytesMut};
 use std::io;
 use std::net::Ipv4Addr;
@@ -97,7 +97,7 @@ fn socks4_command_request(
         SocksAddress::Host(host) => {
             out.put_slice(&[0, 0, 0, 1]);
             put_c_string(out, "user_id", user_id)?;
-            put_c_string(out, "address", host)?;
+            put_c_string(out, "address", &ascii_host(host).map_err(invalid)?)?;
         }
         SocksAddress::Ipv6(_) => return Err(invalid("SOCKS4 supports only IPv4 and host names")),
     }

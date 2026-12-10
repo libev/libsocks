@@ -16,6 +16,7 @@
 
 use crate::entities::SocksAddress;
 use crate::utils::codec::MAX_FIELD_LENGTH;
+use crate::utils::io_util::ascii_host;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
@@ -46,9 +47,11 @@ impl Destination {
         }
     }
 
-    /// The length is checked as it is sent.
+    /// The length is checked as it is sent, after the host name is converted to ASCII.
     pub(crate) fn host(host: String, port: u16) -> io::Result<Self> {
-        if host.len() > MAX_FIELD_LENGTH {
+        let ascii = ascii_host(&host)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+        if ascii.len() > MAX_FIELD_LENGTH {
             let message =
                 format!("host may not be longer than {MAX_FIELD_LENGTH} bytes. Provided: {host}");
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
@@ -77,6 +80,8 @@ mod tests {
     fn host() {
         assert!(Destination::host("a".repeat(255), 80).is_ok());
         assert!(Destination::host("a".repeat(256), 80).is_err());
+        // 188 bytes of UTF-8, but 503 once every `ü` becomes `xn--tda`
+        assert!(Destination::host(vec!["ü"; 63].join("."), 80).is_err());
     }
 
     #[test]

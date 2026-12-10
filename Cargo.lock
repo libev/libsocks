@@ -266,6 +266,7 @@ name = "libev-socks"
 version = "0.2.0"
 dependencies = [
  "bytes",
+ "idna",
  "libev",
  "libudp",
  "libudp-dns",
