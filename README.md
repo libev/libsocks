@@ -31,6 +31,8 @@ The minimum Rust version supported by libsocks is Rust 1.86.
 
 Some small example usages of the handlers supported by this library.
 
+There is a complete [client](examples/http_request.rs) and [server](examples/address_filter.rs) written as examples.
+
 ### Socks5SendHandler
 
 ```rust
