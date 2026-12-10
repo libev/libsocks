@@ -45,20 +45,34 @@ pub(crate) const MAX_PENDING_SIZE: usize = 1 << 16;
 /// Resolves the host names, shared by all channels and created when the first host has to be resolved
 #[derive(Clone, Default)]
 pub(crate) struct LookupClient {
-    manager: Arc<OnceLock<OriginManager>>,
+    manager: Arc<OnceLock<Origin>>,
 }
 
 impl LookupClient {
     fn retrieve_all_by_name(&self, host: &str) -> io::Result<LookupAction<Vec<IpAddr>>> {
-        if let Some(manager) = self.manager.get() {
-            return Ok(manager.retrieve_all_by_name(host));
+        if let Some(origin) = self.manager.get() {
+            return Ok(origin.manager.retrieve_all_by_name(host));
         }
         // The first two lookups at the same time may both build one, the second one is dropped
-        let manager = DefaultOriginManagerBuilder::new().build()?;
+        let origin = Origin {
+            manager: DefaultOriginManagerBuilder::new().build()?,
+        };
         Ok(self
             .manager
-            .get_or_init(|| manager)
+            .get_or_init(|| origin)
+            .manager
             .retrieve_all_by_name(host))
+    }
+}
+
+/// Shuts the manager down when the last channel drops it, as the manager does not stop its threads on its own
+struct Origin {
+    manager: OriginManager,
+}
+
+impl Drop for Origin {
+    fn drop(&mut self) {
+        self.manager.shutdown_now();
     }
 }
 
