@@ -133,13 +133,11 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
         self.manager
             .open_connection(channel.thread_channel().clone());
         debug!("{} connected to {}", remote(&self.client), self.destination);
-        reply(
-            &self.client,
-            self.socks4,
-            Ok(()),
-            &self.destination,
-            self.wrapper.as_ref(),
-        );
+        // BND.ADDR and BND.PORT are the address of the server's socket to the destination
+        let bound = channel
+            .local_address()
+            .unwrap_or(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
+        reply(&self.client, self.socks4, Ok(bound), self.wrapper.as_ref());
         Ok(())
     }
 
@@ -272,8 +270,7 @@ pub(crate) fn encrypt(wrapper: Option<&Wrapper>, data: BytesMut) -> io::Result<B
 pub(crate) fn reply(
     client: &Client,
     socks4: bool,
-    result: io::Result<()>,
-    destination: &Destination,
+    result: io::Result<SocketAddr>,
     wrapper: Option<&Wrapper>,
 ) {
     let message = if socks4 {
@@ -289,10 +286,13 @@ pub(crate) fn reply(
         }
     } else {
         match &result {
-            Ok(()) => SocksMessage::Socks5CommandResponse {
+            Ok(bound) => SocksMessage::Socks5CommandResponse {
                 status: Socks5ResponseStatus::Success,
-                address: destination.address.clone(),
-                port: destination.port,
+                address: match bound.ip() {
+                    IpAddr::V4(ip) => SocksAddress::Ipv4(ip),
+                    IpAddr::V6(ip) => SocksAddress::Ipv6(ip),
+                },
+                port: bound.port(),
             },
             Err(error) => {
                 let status = match error.kind() {

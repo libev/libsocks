@@ -737,7 +737,7 @@ fn on_connect_failure(
         "{} failed to connect to {destination}: {error}",
         remote(client)
     );
-    reply(client, socks4, Err(error), destination, wrapper);
+    reply(client, socks4, Err(error), wrapper);
 }
 
 fn same(first: &[u8], second: &[u8]) -> bool {
