@@ -66,6 +66,21 @@ fn socks5() {
         b"\x05\x02",
     );
     round_trip(
+        ConnectionStatus::Socks5PasswordAuthRequest,
+        SocksMessage::Socks5PasswordAuthRequest {
+            username: "ada".into(),
+            password: "pw".into(),
+        },
+        b"\x01\x03ada\x02pw",
+    );
+    round_trip(
+        ConnectionStatus::Socks5PasswordAuthResponse,
+        SocksMessage::Socks5PasswordAuthResponse {
+            status: authentication::Status::Failure,
+        },
+        b"\x01\xff",
+    );
+    round_trip(
         ConnectionStatus::Socks5CommandRequest,
         SocksMessage::Socks5CommandRequest {
             command_type: SocksCommandType::Connect,
@@ -145,6 +160,18 @@ fn initial_request_encoding_accepts_max_number_of_auth_methods() {
     };
     assert!(encoded(&request(255)).is_ok());
     invalid_field_length(&request(256));
+}
+
+#[test]
+fn password_auth_request_encoding_checks_the_length() {
+    let request = |username: usize, password: usize| SocksMessage::Socks5PasswordAuthRequest {
+        username: "a".repeat(username),
+        password: "a".repeat(password),
+    };
+    assert!(encoded(&request(255, 4)).is_ok());
+    assert!(encoded(&request(4, 255)).is_ok());
+    invalid_field_length(&request(256, 4));
+    invalid_field_length(&request(4, 256));
 }
 
 #[test]
@@ -305,6 +332,32 @@ fn command_response_decoder_including_host() {
     }
 }
 
+#[test]
+fn password_auth_request_decoder() {
+    let message = SocksMessage::Socks5PasswordAuthRequest {
+        username: "testUsername".into(),
+        password: "testPassword".into(),
+    };
+    assert_eq!(
+        decoded(ConnectionStatus::Socks5PasswordAuthRequest, &message),
+        message
+    );
+}
+
+#[test]
+fn password_auth_response_decoder() {
+    for status in [
+        authentication::Status::Success,
+        authentication::Status::Failure,
+    ] {
+        let message = SocksMessage::Socks5PasswordAuthResponse { status };
+        assert_eq!(
+            decoded(ConnectionStatus::Socks5PasswordAuthResponse, &message),
+            message
+        );
+    }
+}
+
 // `DecoderError`
 #[test]
 fn decoder_errors() {
@@ -315,6 +368,13 @@ fn decoder_errors() {
     // A version that is not the one of the protocol
     assert!(matches!(
         error(ConnectionStatus::Socks5InitialRequest, b"\x04\x01\x00"),
+        DecoderError::UnsupportedVersion { .. }
+    ));
+    assert!(matches!(
+        error(
+            ConnectionStatus::Socks5PasswordAuthRequest,
+            b"\x02\x01a\x01b"
+        ),
         DecoderError::UnsupportedVersion { .. }
     ));
     // An unknown address type
@@ -329,9 +389,33 @@ fn decoder_errors() {
     // Invalid values: text that is not UTF-8
     assert!(matches!(
         error(
+            ConnectionStatus::Socks5PasswordAuthRequest,
+            b"\x01\x02\xff\xfe\x00"
+        ),
+        DecoderError::InvalidValue { .. }
+    ));
+    assert!(matches!(
+        error(
             ConnectionStatus::Socks5CommandRequest,
             b"\x05\x01\x00\x03\x02\xff\xfe\x00\x50"
         ),
         DecoderError::InvalidValue { .. }
     ));
+}
+
+// ASCII only
+#[test]
+fn password_auth_request_is_ascii() {
+    let request = |username: &str, password: &str| SocksMessage::Socks5PasswordAuthRequest {
+        username: username.into(),
+        password: password.into(),
+    };
+    assert!(encoded(&request("username", "password")).is_ok());
+    for (username, password, field) in [
+        ("παράδειγμα.δοκιμή", "password", "username"),
+        ("username", "παράδειγμα.δοκιμή", "password"),
+    ] {
+        let error = encoded(&request(username, password)).unwrap_err();
+        assert_eq!(error.to_string(), format!("{field} must be ASCII"));
+    }
 }

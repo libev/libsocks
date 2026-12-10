@@ -15,7 +15,7 @@
  */
 
 use crate::entities::SocksAddress;
-use crate::interactions::Authentication;
+use crate::interactions::{Authentication, authentication};
 use crate::requests::{Socks5ResponseStatus, SocksCommandType};
 
 /// A SOCKS5 protocol message.
@@ -32,6 +32,20 @@ pub enum SocksMessage {
     Socks5InitialResponse {
         /// The `METHOD` field of this response.
         method: Authentication,
+    },
+    /// A SOCKS5 subnegotiation request for username-password authentication, as defined in
+    /// [section 2 of RFC 1929](https://www.rfc-editor.org/rfc/rfc1929#section-2).
+    Socks5PasswordAuthRequest {
+        /// The username of this request.
+        username: String,
+        /// The password of this request.
+        password: String,
+    },
+    /// A SOCKS5 subnegotiation response for username-password authentication, as defined in
+    /// [section 2 of RFC 1929](https://www.rfc-editor.org/rfc/rfc1929#section-2).
+    Socks5PasswordAuthResponse {
+        /// The status of this response.
+        status: authentication::Status,
     },
     /// A SOCKS5 request detail message, as defined in
     /// [section 4 of RFC 1928](https://www.rfc-editor.org/rfc/rfc1928#section-4).

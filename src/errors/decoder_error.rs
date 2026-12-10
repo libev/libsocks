@@ -22,7 +22,7 @@ use std::fmt;
 pub enum DecoderError {
     /// The version field holds a version that is not supported.
     UnsupportedVersion {
-        /// The name of the version field, such as `protocol`.
+        /// The name of the version field, such as `protocol` or `authentication`.
         name: &'static str,
         /// The value of the version field.
         version: u8,

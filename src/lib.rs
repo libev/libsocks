@@ -23,7 +23,7 @@ pub mod entities;
 pub mod errors;
 /// The encoder and the decoder of the SOCKS messages.
 pub mod handle;
-/// The authentication of a client, with its methods.
+/// The authentication of a client, with its methods and statuses.
 pub mod interactions;
 /// The requests and responses of the protocol, with their command types and statuses.
 pub mod requests;
