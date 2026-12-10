@@ -53,6 +53,11 @@ impl SocksMessageHandler {
     pub(crate) fn encode(&self, message: &SocksMessage) -> io::Result<BytesMut> {
         socks_message_encoder::handle(message)
     }
+
+    /// The bytes that came after the handshake.
+    pub(crate) fn take_remaining(&mut self) -> BytesMut {
+        self.buffer.split()
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +73,7 @@ mod tests {
             handler.decode(ConnectionStatus::Socks5InitialRequest),
             Ok(None)
         );
-        handler.receive(BytesMut::from(&b"\x02"[..]));
+        handler.receive(BytesMut::from(&b"\x02GET"[..]));
         let request = SocksMessage::Socks5InitialRequest {
             methods: vec![Authentication::Missing, Authentication::Password],
         };
@@ -76,6 +81,8 @@ mod tests {
             handler.decode(ConnectionStatus::Socks5InitialRequest),
             Ok(Some(request))
         );
+        assert_eq!(&handler.take_remaining()[..], b"GET");
+        assert!(handler.take_remaining().is_empty());
     }
 
     #[test]
@@ -89,9 +96,6 @@ mod tests {
             matches!(error, DecoderError::UnsupportedVersion { .. }),
             "{error:?}"
         );
-        assert_eq!(
-            handler.decode(ConnectionStatus::Socks5PasswordAuthRequest),
-            Ok(None)
-        );
+        assert!(handler.take_remaining().is_empty());
     }
 }

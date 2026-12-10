@@ -1,0 +1,433 @@
+/*
+ * Copyright 2026 Ada Morgan, John Regan and the libev-socks contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+use crate::entities::{Destination, SocksAddress};
+use crate::errors::DecoderError;
+use crate::handle::SocksMessageHandler;
+use crate::interactions::{Authentication, authentication};
+use crate::requests::socket_connection::{
+    Client, LookupClient, MAX_PENDING_SIZE, SocketConnection, SocketManager, open_connection,
+    remote, reply,
+};
+use crate::requests::{
+    ConnectionStatus, Socks4ResponseStatus, Socks5ResponseStatus, SocksCommandType, SocksMessage,
+};
+use crate::utils::config::SocketConfig;
+use bytes::BytesMut;
+use libev::entities::channel::middleman::BufferedChannel;
+use libev::hooks::{EventListener, ListenerAdapter};
+use libev::utils::concurrent::enqueue;
+use log::{debug, warn};
+use std::fmt;
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::Duration;
+
+type PasswordAuthentication = dyn Fn(&str, &str) -> bool + Send + Sync;
+
+type Channel = BufferedChannel<BytesMut, BytesMut>;
+
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Handler used to run a SOCKS4a and SOCKS5 server.
+///
+/// Add it as an event listener of a [`SocketManager`](libev::SocketManager) and bind it. It detects the version of
+/// each connection, answers the handshake, connects to the destination and then forwards the data both ways. Only
+/// the `CONNECT` command is supported.
+///
+/// SOCKS4a has no password, so once an authentication is set only SOCKS5 clients are accepted.
+#[derive(Clone)]
+pub struct SocksReceiveHandler {
+    authentication: Option<Arc<PasswordAuthentication>>,
+    requester: LookupClient,
+    handler: SocksMessageHandler,
+    // The request that comes next, `None` while the destination is opened
+    status: Option<ConnectionStatus>,
+    manager: SocketManager,
+}
+
+impl Default for SocksReceiveHandler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for SocksReceiveHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SocksReceiveHandler")
+            .field("authentication", &self.authentication.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SocksReceiveHandler {
+    /// Creates a [`SocksReceiveHandler`] with recommended default settings: no authentication.
+    pub fn new() -> Self {
+        Self {
+            authentication: None,
+            requester: LookupClient::default(),
+            handler: SocksMessageHandler::default(),
+            status: Some(ConnectionStatus::InitialRequest),
+            manager: SocketManager::default(),
+        }
+    }
+
+    /// Sets the username and the password that a client has to send, with username-password authentication.
+    ///
+    /// Replaces the function of [`set_authentication`](Self::set_authentication).
+    pub fn set_password(self, username: impl Into<String>, password: impl Into<String>) -> Self {
+        let (username, password) = (username.into(), password.into());
+        self.set_authentication(move |user, pass| user == username && pass == password)
+    }
+
+    /// Sets the function that checks the username and the password of a client. It returns `true` to accept the
+    /// client.
+    pub fn set_authentication(
+        mut self,
+        authentication: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.authentication = Some(Arc::new(authentication));
+        self
+    }
+
+    fn has_authentication(&self) -> bool {
+        self.authentication.is_some()
+    }
+
+    fn connect(&self, channel: &Channel, destination: Destination, socks4: bool) {
+        let client = channel.thread_channel().clone();
+        let pool = channel.socket_manager().socket_pool().clone();
+        let connection = SocketConnection {
+            client: client.clone(),
+            manager: self.manager.clone(),
+            socks4,
+            destination: destination.clone(),
+        };
+        let config = SocketConfig::new(DEFAULT_CONNECT_TIMEOUT, self.requester.clone());
+
+        // The destination is opened next to the client, so the handler can read the client in the meantime
+        let target = destination.clone();
+        let opened = enqueue(async move {
+            // If it works, `SocketConnection` answers once its channel is ready, see `SocketConnection::on_ready`
+            if let Err(error) = open_connection(&pool, connection, &config).await {
+                on_connect_failure(&client, socks4, error, &target);
+            }
+        });
+        if let Err(error) = opened {
+            on_connect_failure(channel.thread_channel(), socks4, error, &destination);
+        }
+    }
+
+    async fn send(&self, channel: &mut Channel, message: SocksMessage) -> io::Result<()> {
+        let bytes = self.handler.encode(&message)?;
+        channel.send_message(bytes).await
+    }
+
+    async fn handle(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        request: SocksMessage,
+    ) -> io::Result<()> {
+        match request {
+            SocksMessage::Socks4CommandRequest {
+                command_type,
+                address,
+                port,
+                ..
+            } => {
+                self.socks4_command_request(channel, client, command_type, address, port)
+                    .await?
+            }
+            SocksMessage::Socks5InitialRequest { methods } => {
+                self.socks5_initial_request(channel, client, &methods)
+                    .await?
+            }
+            SocksMessage::Socks5PasswordAuthRequest { username, password } => {
+                self.socks5_password_auth_request(channel, client, &username, &password)
+                    .await?
+            }
+            SocksMessage::Socks5CommandRequest {
+                command_type,
+                address,
+                port,
+            } => {
+                self.socks5_command_request(channel, client, command_type, address, port)
+                    .await?
+            }
+            other => on_unknown_message(channel, client, &other),
+        }
+        Ok(())
+    }
+
+    async fn socks4_command_request(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        command_type: SocksCommandType,
+        address: SocksAddress,
+        port: u16,
+    ) -> io::Result<()> {
+        // SOCKS4 has no password and cannot be allowed when one is required
+        if command_type == SocksCommandType::Connect && !self.has_authentication() {
+            let destination = Destination { address, port };
+            debug!("{client} socks4 CONNECT {destination}");
+            self.connect(channel, destination, true);
+            return Ok(());
+        } else if self.has_authentication() {
+            warn!("{client} socks4 cannot be used, the server requires authentication");
+        } else {
+            warn!("{client} socks4 command {command_type} is not supported");
+        }
+        let status = Socks4ResponseStatus::RejectedOrFailed;
+        self.send(
+            channel,
+            SocksMessage::Socks4CommandResponse {
+                status,
+                address: Ipv4Addr::UNSPECIFIED,
+                port: 0,
+            },
+        )
+        .await?;
+        channel.close();
+        Ok(())
+    }
+
+    async fn socks5_initial_request(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        methods: &[Authentication],
+    ) -> io::Result<()> {
+        let method = match &self.authentication {
+            Some(_) if methods.contains(&Authentication::Password) => Authentication::Password,
+            None if methods.contains(&Authentication::Missing) => Authentication::Missing,
+            _ => Authentication::Unaccepted,
+        };
+        if method == Authentication::Unaccepted {
+            warn!(
+                "{client} socks5 has no authentication method that the server accepts: {methods:?}"
+            );
+        } else {
+            debug!("{client} socks5 authentication method {method}");
+        }
+        self.send(channel, SocksMessage::Socks5InitialResponse { method })
+            .await?;
+        self.status = match method {
+            Authentication::Missing => Some(ConnectionStatus::Socks5CommandRequest),
+            Authentication::Password => Some(ConnectionStatus::Socks5PasswordAuthRequest),
+            _ => {
+                channel.close();
+                None
+            }
+        };
+        Ok(())
+    }
+
+    async fn socks5_password_auth_request(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        username: &str,
+        password: &str,
+    ) -> io::Result<()> {
+        let allowed = self
+            .authentication
+            .as_ref()
+            .is_some_and(|authenticate| authenticate(username, password));
+        let status = if allowed {
+            debug!("{client} socks5 password authentication succeeded");
+            authentication::Status::Success
+        } else {
+            warn!("{client} socks5 password authentication failed");
+            authentication::Status::Failure
+        };
+        self.send(channel, SocksMessage::Socks5PasswordAuthResponse { status })
+            .await?;
+        if allowed {
+            self.status = Some(ConnectionStatus::Socks5CommandRequest);
+        } else {
+            channel.close();
+        }
+        Ok(())
+    }
+
+    async fn socks5_command_request(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        command_type: SocksCommandType,
+        address: SocksAddress,
+        port: u16,
+    ) -> io::Result<()> {
+        if command_type == SocksCommandType::Connect {
+            let destination = Destination { address, port };
+            debug!("{client} socks5 CONNECT {destination}");
+            self.connect(channel, destination, false);
+            return Ok(());
+        }
+        warn!("{client} socks5 command {command_type} is not supported");
+        let status = Socks5ResponseStatus::CommandUnsupported;
+        let address = SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED);
+        self.send(
+            channel,
+            SocksMessage::Socks5CommandResponse {
+                status,
+                address,
+                port: 0,
+            },
+        )
+        .await?;
+        channel.close();
+        Ok(())
+    }
+
+    async fn handle_error(
+        &mut self,
+        channel: &mut Channel,
+        client: &str,
+        status: ConnectionStatus,
+        cause: DecoderError,
+    ) -> io::Result<()> {
+        if status == ConnectionStatus::Socks5CommandRequest {
+            // A request for a connection that cannot be read: answer it with what is wrong
+            warn!("{client} socks5 failed to decode the command request: {cause}");
+            let response = match cause {
+                DecoderError::UnsupportedAddressType { .. } => {
+                    Socks5ResponseStatus::AddressUnsupported
+                }
+                _ => Socks5ResponseStatus::Failure,
+            };
+            let address = SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED);
+            self.send(
+                channel,
+                SocksMessage::Socks5CommandResponse {
+                    status: response,
+                    address,
+                    port: 0,
+                },
+            )
+            .await?;
+        } else {
+            // The client does not speak SOCKS
+            warn!("{client} failed to decode {status:?}, closing: {cause}");
+        }
+        channel.close();
+        Ok(())
+    }
+}
+
+impl EventListener<BytesMut, BytesMut> for SocksReceiveHandler {}
+
+impl ListenerAdapter<BytesMut, BytesMut> for SocksReceiveHandler {
+    async fn on_ready(&mut self, _channel: &mut Channel) -> io::Result<()> {
+        // Every channel gets its own copy of the handler, so each copy needs a manager of its own
+        self.manager = SocketManager::default();
+        Ok(())
+    }
+
+    async fn on_message_received(
+        &mut self,
+        channel: &mut Channel,
+        mut data: BytesMut,
+    ) -> io::Result<()> {
+        if self.status.is_some() {
+            let client = remote(channel.thread_channel());
+            self.handler.receive(data);
+            while let Some(status) = self.status {
+                match self.handler.decode(status) {
+                    Ok(None) => return Ok(()),
+                    Ok(Some(request)) => {
+                        self.status = None;
+                        self.handle(channel, &client, request).await?;
+                    }
+                    Err(cause) => {
+                        self.status = None;
+                        return self.handle_error(channel, &client, status, cause).await;
+                    }
+                }
+            }
+            // What the client sent after its request
+            data = self.handler.take_remaining();
+            if data.is_empty() {
+                return Ok(());
+            }
+        }
+        if !self.manager.send(data) {
+            warn!(
+                "{} sent more than {MAX_PENDING_SIZE} bytes before the destination was connected, closing",
+                remote(channel.thread_channel())
+            );
+            channel.close();
+        }
+        Ok(())
+    }
+
+    async fn on_channel_disconnect(&mut self, channel: &mut Channel) -> io::Result<()> {
+        if let Some(destination) = self.manager.close_connection() {
+            destination.close().ok();
+        }
+        channel.on_channel_disconnect();
+        Ok(())
+    }
+
+    async fn on_channel_update_slowmode(&mut self, channel: &mut Channel) -> io::Result<()> {
+        if let Some(destination) = self.manager.connected_channel() {
+            destination.set_self_deafened(channel.is_locked()).ok();
+        }
+        channel.on_channel_update_slowmode();
+        Ok(())
+    }
+
+    async fn write(&mut self, channel: &mut Channel, message: BytesMut) -> io::Result<()> {
+        channel.write(message)
+    }
+}
+
+fn on_unknown_message(channel: &mut Channel, client: &str, message: &SocksMessage) {
+    warn!("{client} got unexpected message {message:?}, closing");
+    channel.close();
+}
+
+fn on_connect_failure(client: &Client, socks4: bool, error: io::Error, destination: &Destination) {
+    warn!(
+        "{} failed to connect to {destination}: {error}",
+        remote(client)
+    );
+    reply(client, socks4, Err(error), destination);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings() {
+        let handler = SocksReceiveHandler::new();
+        assert!(!handler.has_authentication());
+        let handler = handler.set_password("ada", "pw");
+        assert!(handler.has_authentication());
+        let authenticate = handler.authentication.as_ref().unwrap();
+        assert!(
+            authenticate("ada", "pw") && !authenticate("ada", "bad") && !authenticate("eve", "pw")
+        );
+        assert_eq!(
+            format!("{handler:?}"),
+            "SocksReceiveHandler { authentication: true, .. }"
+        );
+    }
+}
