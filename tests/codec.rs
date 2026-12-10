@@ -695,6 +695,42 @@ fn decoder_errors() {
     ));
 }
 
+// The bytes of a response without an address, which is sent as an empty host name
+#[test]
+fn command_response_encoding_bytes() {
+    let bytes = |address: SocksAddress, port: u16| {
+        encoded(&socks5_response(
+            Socks5ResponseStatus::Success,
+            address,
+            port,
+        ))
+        .unwrap()
+        .to_vec()
+    };
+    // An address of the type of a host name, and none: version, success, RSV, type, length of the host, port
+    assert_eq!(
+        bytes(SocksAddress::Host(String::new()), 0),
+        [0x05, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00]
+    );
+    assert_eq!(
+        bytes(SocksAddress::Host(String::new()), 80),
+        [0x05, 0x00, 0x00, 0x03, 0x00, 0x00, 0x50]
+    );
+    assert_eq!(
+        bytes(SocksAddress::Ipv4(Ipv4Addr::LOCALHOST), 80),
+        [0x05, 0x00, 0x00, 0x01, 0x7f, 0x00, 0x00, 0x01, 0x00, 0x50]
+    );
+    // The same address back: a missing address is the zero address of its type
+    assert_eq!(
+        bytes(SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED), 0),
+        [0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]
+    );
+    let mut ipv6 = vec![0x05, 0x00, 0x00, 0x04];
+    ipv6.extend_from_slice(&[0; 16]);
+    ipv6.extend_from_slice(&[0, 0]);
+    assert_eq!(bytes(SocksAddress::Ipv6(Ipv6Addr::UNSPECIFIED), 0), ipv6);
+}
+
 // A host name is converted to ASCII before its length counts
 #[test]
 fn idn_longer_than_255_chars() {
