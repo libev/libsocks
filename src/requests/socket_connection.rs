@@ -146,7 +146,11 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
         // The client may send data as soon as it has the answer
         self.manager
             .open_connection(channel.thread_channel().clone());
-        debug!("{} connected to {}", remote(&self.client), self.destination);
+        debug!(
+            "{} connected to {}",
+            address(&self.client),
+            self.destination
+        );
         // BND.ADDR and BND.PORT are the address of the server's socket to the destination
         let bound = channel
             .local_address()
@@ -165,7 +169,7 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
             Err(error) => {
                 debug!(
                     "{} failed to protect the data of {}: {error}",
-                    remote(&self.client),
+                    address(&self.client),
                     self.destination
                 );
                 self.client.close().ok();
@@ -190,7 +194,7 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
     async fn on_channel_timeout(&mut self, channel: &mut Channel) -> io::Result<()> {
         debug!(
             "{} closing the connection to {} due to idle timeout",
-            remote(&self.client),
+            address(&self.client),
             self.destination
         );
         channel.close();
@@ -202,7 +206,7 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
     }
 }
 
-pub(crate) fn remote(channel: &Client) -> String {
+pub(crate) fn address(channel: &Client) -> String {
     channel
         .remote_address()
         .map_or_else(|| String::from("?"), |address| address.to_string())

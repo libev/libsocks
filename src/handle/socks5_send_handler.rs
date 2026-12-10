@@ -268,7 +268,7 @@ impl Socks5ConnectNode {
         }
     }
 
-    fn command_request(destination: &Destination) -> Option<SocksMessage> {
+    fn connect_request(destination: &Destination) -> Option<SocksMessage> {
         Some(SocksMessage::Socks5CommandRequest {
             command_type: SocksCommandType::Connect,
             address: destination.address.clone(),
@@ -346,7 +346,7 @@ fn initial_response(
     destination: &Destination,
 ) -> Result<Option<SocksMessage>, String> {
     if method == Authentication::Missing {
-        return Ok(Socks5ConnectNode::command_request(destination));
+        return Ok(Socks5ConnectNode::connect_request(destination));
     }
     // The server may only choose one of the methods that were sent
     match (&node.credentials, &node.token, &node.gssapi) {
@@ -434,7 +434,7 @@ fn handle_gssapi_message(
                 return Err(format!("unexpected protection level: {chosen}"));
             }
             node.wrapper = Some(Wrapper::new(context.clone(), chosen));
-            Ok(Socks5ConnectNode::command_request(destination))
+            Ok(Socks5ConnectNode::connect_request(destination))
         }
         gssapi::MessageType::Abort => Err(String::from(
             "the server rejected the GSS-API authentication",
@@ -449,7 +449,7 @@ fn auth_response(
     destination: &Destination,
 ) -> Result<Option<SocksMessage>, String> {
     if status.is_ok() {
-        Ok(Socks5ConnectNode::command_request(destination))
+        Ok(Socks5ConnectNode::connect_request(destination))
     } else {
         Err(format!("status: {status}"))
     }
@@ -478,7 +478,7 @@ mod tests {
         Destination::host(String::from("example.com"), 80).unwrap()
     }
 
-    fn command_request() -> Option<SocksMessage> {
+    fn connect_request() -> Option<SocksMessage> {
         Some(SocksMessage::Socks5CommandRequest {
             command_type: SocksCommandType::Connect,
             address: SocksAddress::Host(String::from("example.com")),
@@ -515,7 +515,7 @@ mod tests {
         );
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Missing)),
-            Ok(command_request())
+            Ok(connect_request())
         );
         assert!(!node.is_done());
         assert_eq!(
@@ -594,14 +594,14 @@ mod tests {
         // The server may allow unauthenticated access after all
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Missing)),
-            Ok(command_request())
+            Ok(connect_request())
         );
         let success = SocksMessage::Socks5PasswordAuthResponse {
             status: authentication::Status::Success,
         };
         assert_eq!(
             node.handle_response(&destination(), success),
-            Ok(command_request())
+            Ok(connect_request())
         );
         let failure = SocksMessage::Socks5PasswordAuthResponse {
             status: authentication::Status::Failure,
