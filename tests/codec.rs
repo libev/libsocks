@@ -731,6 +731,28 @@ fn command_response_encoding_bytes() {
     assert_eq!(bytes(SocksAddress::Ipv6(Ipv6Addr::UNSPECIFIED), 0), ipv6);
 }
 
+// The port range
+#[test]
+fn command_request_port_range() {
+    // A port is a `u16`, which has nothing above 65535. 0 and 65535 are written as they are
+    for port in [0, 1, 65535] {
+        let request = socks5_request(
+            SocksCommandType::Bind,
+            SocksAddress::Host("παράδειγμα.δοκιμήπαράδει".into()),
+            port,
+        );
+        let (decoded, _) = decode(
+            ConnectionStatus::Socks5CommandRequest,
+            &encoded(&request).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(decoded, SocksMessage::Socks5CommandRequest { port: decoded, .. } if decoded == port)
+        );
+    }
+}
+
 // A host name is converted to ASCII before its length counts
 #[test]
 fn idn_longer_than_255_chars() {
@@ -753,6 +775,34 @@ fn idn_longer_than_255_chars() {
             1
         ))
         .is_ok()
+    );
+}
+
+// The host name goes out as ASCII, and the port in network byte order
+#[test]
+fn idn_is_converted_for_a_host_request() {
+    let request = socks5_request(
+        SocksCommandType::Bind,
+        SocksAddress::Host("bücher.example".into()),
+        10000,
+    );
+    let mut expected = vec![0x05, 0x02, 0x00, 0x03, 21];
+    expected.extend_from_slice(b"xn--bcher-kva.example");
+    expected.extend_from_slice(&[0x27, 0x10]);
+    assert_eq!(encoded(&request).unwrap().to_vec(), expected);
+    let localhost = socks5_request(
+        SocksCommandType::Bind,
+        SocksAddress::Host("localhost".into()),
+        10000,
+    );
+    assert_eq!(
+        encoded(&localhost).unwrap().to_vec(),
+        [
+            &[0x05, 0x02, 0x00, 0x03, 9][..],
+            b"localhost",
+            &[0x27, 0x10]
+        ]
+        .concat()
     );
 }
 
