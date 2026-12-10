@@ -19,6 +19,7 @@ use crate::errors::SocketConnectError;
 use crate::events::{ErrorEvent, ReadyEvent};
 use crate::handle::SocksMessageHandler;
 use crate::interactions::ConnectNode;
+use crate::requests::wrapper::Wrapper;
 use crate::requests::{ConnectionStatus, SocksMessage};
 use bytes::BytesMut;
 use libev::entities::channel::middleman::BufferedChannel;
@@ -49,6 +50,9 @@ pub(crate) struct SocketClient<N> {
     // The response to the last request that was sent
     expected: Option<ConnectionStatus>,
     pending: Vec<BytesMut>,
+    // Protects the messages once GSS-API has agreed on a protection level, the bytes of an incomplete message wait
+    wrapper: Option<Wrapper>,
+    incomplete: BytesMut,
     // Shared with the timer of the channel. Every channel gets its own copy of the handler, so these are replaced in `on_ready`
     done: Arc<AtomicBool>,
     timed_out: Arc<AtomicBool>,
@@ -64,6 +68,8 @@ impl<N: ConnectNode> SocketClient<N> {
             handler: SocksMessageHandler::default(),
             expected: None,
             pending: Vec::new(),
+            wrapper: None,
+            incomplete: BytesMut::new(),
             done: Arc::default(),
             timed_out: Arc::default(),
         }
@@ -92,6 +98,8 @@ impl<N: ConnectNode> SocketClient<N> {
     pub(crate) fn on_ready(&mut self, channel: &mut Channel) -> io::Result<()> {
         self.status = Status::Connecting;
         self.handler = SocksMessageHandler::default();
+        self.wrapper = None;
+        self.incomplete = BytesMut::new();
         self.done = Arc::default();
         self.timed_out = Arc::default();
         if !self.timeout.is_zero() {
@@ -120,14 +128,51 @@ impl<N: ConnectNode> SocketClient<N> {
         channel: &mut Channel,
         data: BytesMut,
     ) -> io::Result<()> {
-        match self.status {
+        match (self.status, self.decrypt(data)) {
+            (Status::Failed, _) => {}
             // Received a message after the connection has been established; pass through
-            Status::Connected => channel.on_message_received(data),
-            Status::Failed => {}
-            Status::Connecting => {
+            (Status::Connected, Ok(data)) => {
+                if !data.is_empty() {
+                    channel.on_message_received(data);
+                }
+            }
+            (Status::Connected, Err(_)) => channel.close(),
+            (Status::Connecting, Ok(data)) => {
                 self.handler.receive(data);
                 self.handle_response(channel);
             }
+            (Status::Connecting, Err(error)) => self.on_failure(channel, &error.to_string(), true),
+        }
+        Ok(())
+    }
+
+    /// The data of the protected messages, or the bytes as they are without GSS-API.
+    fn decrypt(&mut self, data: BytesMut) -> io::Result<BytesMut> {
+        match &self.wrapper {
+            Some(wrapper) => {
+                self.incomplete.unsplit(data);
+                wrapper.decrypt(&mut self.incomplete)
+            }
+            None => Ok(data),
+        }
+    }
+
+    fn encrypt(&self, data: BytesMut) -> io::Result<BytesMut> {
+        match &self.wrapper {
+            Some(wrapper) => wrapper.encrypt(&data),
+            None => Ok(data),
+        }
+    }
+
+    // The messages after the protection level are protected, also the bytes that came with it
+    fn enable_wrapper(&mut self) -> io::Result<()> {
+        if self.wrapper.is_some() {
+            return Ok(());
+        }
+        if let Some(wrapper) = self.node.wrapper() {
+            self.incomplete.unsplit(self.handler.take_remaining());
+            self.handler.receive(wrapper.decrypt(&mut self.incomplete)?);
+            self.wrapper = Some(wrapper);
         }
         Ok(())
     }
@@ -144,7 +189,10 @@ impl<N: ConnectNode> SocketClient<N> {
             };
             match next {
                 Ok(_) if self.node.is_done() => self.on_success(channel),
-                Ok(Some(request)) => self.send(channel, request),
+                Ok(Some(request)) => match self.enable_wrapper() {
+                    Ok(()) => self.send(channel, request),
+                    Err(error) => self.on_failure(channel, &error.to_string(), true),
+                },
                 Ok(None) => {
                     self.on_failure(channel, "the handshake stopped before it was done", true)
                 }
@@ -173,36 +221,45 @@ impl<N: ConnectNode> SocketClient<N> {
                 self.pending.push(message);
                 Ok(())
             }
-            Status::Connected => channel.write(message),
+            Status::Connected => channel.write(self.encrypt(message)?),
             Status::Failed => Err(io::ErrorKind::NotConnected.into()),
         }
     }
 
     fn send(&mut self, channel: &mut Channel, message: SocksMessage) {
-        self.expected = match &message {
-            SocksMessage::Socks4CommandRequest { .. } => {
-                Some(ConnectionStatus::Socks4CommandResponse)
+        let mut next = Some(message);
+        while let Some(message) = next.take() {
+            self.expected = match &message {
+                SocksMessage::Socks4CommandRequest { .. } => {
+                    Some(ConnectionStatus::Socks4CommandResponse)
+                }
+                SocksMessage::Socks5InitialRequest { .. } => {
+                    Some(ConnectionStatus::Socks5InitialResponse)
+                }
+                SocksMessage::Socks5PasswordAuthRequest { .. } => {
+                    Some(ConnectionStatus::Socks5PasswordAuthResponse)
+                }
+                SocksMessage::Socks5PrivateAuthRequest { .. } => {
+                    Some(ConnectionStatus::Socks5PrivateAuthResponse)
+                }
+                SocksMessage::Socks5GssapiMessage { .. } => {
+                    Some(ConnectionStatus::Socks5GssapiMessage)
+                }
+                SocksMessage::Socks5CommandRequest { .. } => {
+                    Some(ConnectionStatus::Socks5CommandResponse)
+                }
+                _ => None,
+            };
+            let sent = self
+                .handler
+                .encode(&message)
+                .and_then(|bytes| self.encrypt(bytes))
+                .and_then(|bytes| channel.send_message(bytes).complete());
+            if let Err(error) = sent {
+                self.on_failure(channel, &error.to_string(), true);
+                return;
             }
-            SocksMessage::Socks5InitialRequest { .. } => {
-                Some(ConnectionStatus::Socks5InitialResponse)
-            }
-            SocksMessage::Socks5PasswordAuthRequest { .. } => {
-                Some(ConnectionStatus::Socks5PasswordAuthResponse)
-            }
-            SocksMessage::Socks5PrivateAuthRequest { .. } => {
-                Some(ConnectionStatus::Socks5PrivateAuthResponse)
-            }
-            SocksMessage::Socks5CommandRequest { .. } => {
-                Some(ConnectionStatus::Socks5CommandResponse)
-            }
-            _ => None,
-        };
-        let sent = self
-            .handler
-            .encode(&message)
-            .and_then(|bytes| channel.send_message(bytes).complete());
-        if let Err(error) = sent {
-            self.on_failure(channel, &error.to_string(), true);
+            next = self.node.next_packet();
         }
     }
 
@@ -217,7 +274,11 @@ impl<N: ConnectNode> SocketClient<N> {
         );
         channel.on_generic_event(Box::new(event));
         for data in std::mem::take(&mut self.pending) {
-            if channel.send_message(data).complete().is_err() {
+            if self
+                .encrypt(data)
+                .and_then(|data| channel.send_message(data).complete())
+                .is_err()
+            {
                 break;
             }
         }

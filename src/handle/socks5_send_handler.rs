@@ -16,14 +16,19 @@
 
 use crate::entities::Destination;
 use crate::interactions::ConnectNode;
-use crate::interactions::{Authentication, Secret, authentication};
+use crate::interactions::{
+    Authentication, PrivacyLevel, Secret, SecurityContext, authentication, gssapi,
+};
 use crate::requests::socket_client::{Channel, SocketClient};
+use crate::requests::wrapper::{ContextFactory, SharedContext, Wrapper};
 use crate::requests::{Socks5ResponseStatus, SocksCommandType, SocksMessage};
 use crate::utils::checks::not_longer;
 use bytes::BytesMut;
 use libev::hooks::{EventListener, ListenerAdapter};
+use std::fmt;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Handler that establishes a blind forwarding proxy tunnel using
@@ -65,7 +70,8 @@ impl Socks5SendHandler {
     }
 
     /// Sets the username and the password that are sent to the server, with username-password authentication.
-    /// They may hold any bytes. Both empty count as none. Replaces the token of [`set_token`](Self::set_token).
+    /// They may hold any bytes. Both empty count as none. Replaces the token of [`set_token`](Self::set_token) and
+    /// the context of [`set_gssapi`](Self::set_gssapi).
     ///
     /// # Errors
     ///
@@ -88,11 +94,12 @@ impl Socks5SendHandler {
         let node = self.client.node_mut();
         node.credentials = Some((username, password)).filter(|(username, _)| !username.is_empty());
         node.token = None;
+        node.gssapi = None;
         Ok(self)
     }
 
     /// Sets the private authentication method and the token that is sent to the server. Replaces the username
-    /// and the password of [`set_password`](Self::set_password).
+    /// and the password of [`set_password`](Self::set_password), and the context of [`set_gssapi`](Self::set_gssapi).
     ///
     /// # Errors
     ///
@@ -119,7 +126,36 @@ impl Socks5SendHandler {
         not_longer("token", token.len())?;
         let node = self.client.node_mut();
         node.credentials = None;
+        node.gssapi = None;
         node.token = Some((method, token));
+        Ok(self)
+    }
+
+    /// Sets GSS-API authentication, as defined in [RFC 1961](https://www.rfc-editor.org/rfc/rfc1961): the function
+    /// that creates the security context of each connection, and the protection level to ask for. Every message
+    /// after the handshake is protected with the context. Replaces the username, the password and the token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the protection level is not supported.
+    pub fn set_gssapi(
+        mut self,
+        context: impl Fn() -> io::Result<Box<dyn SecurityContext>> + Send + Sync + 'static,
+        privacy_level: PrivacyLevel,
+    ) -> io::Result<Self> {
+        if let PrivacyLevel::Unknown(code) = privacy_level {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("protection level {code} is not supported"),
+            ));
+        }
+        let node = self.client.node_mut();
+        node.credentials = None;
+        node.token = None;
+        node.gssapi = Some(GssapiConfig {
+            context: Arc::new(context),
+            privacy_level,
+        });
         Ok(self)
     }
 
@@ -148,7 +184,7 @@ impl Socks5SendHandler {
         self.client.node().version()
     }
 
-    /// Returns the name of the authentication scheme in use: `none`, `password` or `private`.
+    /// Returns the name of the authentication scheme in use: `none`, `password`, `private` or `gssapi`.
     pub fn authentication(&self) -> &'static str {
         self.client.node().authentication()
     }
@@ -196,19 +232,39 @@ impl ListenerAdapter<BytesMut, BytesMut> for Socks5SendHandler {
     }
 }
 
+#[derive(Clone)]
+struct GssapiConfig {
+    context: Arc<ContextFactory>,
+    privacy_level: PrivacyLevel,
+}
+
+impl fmt::Debug for GssapiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GssapiConfig")
+            .field("privacy_level", &self.privacy_level)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct Socks5ConnectNode {
     credentials: Option<(Vec<u8>, Vec<u8>)>,
     token: Option<(Authentication, Vec<u8>)>,
+    gssapi: Option<GssapiConfig>,
+    // The GSS-API state of the connection
+    context: Option<SharedContext>,
+    wrapper: Option<Wrapper>,
+    next_packet: Option<SocksMessage>,
     done: bool,
 }
 
 impl Socks5ConnectNode {
     fn method(&self) -> Authentication {
-        match (&self.token, &self.credentials) {
-            (Some((method, _)), _) => *method,
-            (None, Some(_)) => Authentication::Password,
-            (None, None) => Authentication::Missing,
+        match (&self.gssapi, &self.token, &self.credentials) {
+            (Some(_), _, _) => Authentication::Gssapi,
+            (None, Some((method, _)), _) => *method,
+            (None, None, Some(_)) => Authentication::Password,
+            (None, None, None) => Authentication::Missing,
         }
     }
 
@@ -230,12 +286,16 @@ impl ConnectNode for Socks5ConnectNode {
         match self.method() {
             method if method.is_private() => "private",
             Authentication::Password => "password",
+            Authentication::Gssapi => "gssapi",
             _ => "none",
         }
     }
 
     fn run(&mut self, _destination: &Destination) -> SocksMessage {
         self.done = false;
+        self.context = None;
+        self.wrapper = None;
+        self.next_packet = None;
         let methods = match self.method() {
             Authentication::Missing => vec![Authentication::Missing],
             method => vec![Authentication::Missing, method],
@@ -258,9 +318,21 @@ impl ConnectNode for Socks5ConnectNode {
             SocksMessage::Socks5PrivateAuthResponse { status } => {
                 auth_response(status, destination)
             }
+            SocksMessage::Socks5GssapiMessage {
+                message_type,
+                token,
+            } => handle_gssapi_message(self, destination, message_type, &token),
             SocksMessage::Socks5CommandResponse { status, .. } => command_response(self, status),
             message => Err(format!("unexpected message: {message:?}")),
         }
+    }
+
+    fn next_packet(&mut self) -> Option<SocksMessage> {
+        self.next_packet.take()
+    }
+
+    fn wrapper(&self) -> Option<Wrapper> {
+        self.wrapper.clone()
     }
 
     fn is_done(&self) -> bool {
@@ -277,19 +349,97 @@ fn initial_response(
         return Ok(Socks5ConnectNode::command_request(destination));
     }
     // The server may only choose one of the methods that were sent
-    match (&node.credentials, &node.token) {
-        (Some((username, password)), _) if method == Authentication::Password => {
+    match (&node.credentials, &node.token, &node.gssapi) {
+        (Some((username, password)), _, _) if method == Authentication::Password => {
             Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
                 username: username.clone(),
                 password: Secret::new(password.clone()),
             }))
         }
-        (_, Some((private, token))) if method == *private => {
+        (_, Some((private, token)), _) if method == *private => {
             Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
                 token: Secret::new(token.clone()),
             }))
         }
+        (_, _, Some(settings)) if method == Authentication::Gssapi => {
+            let context = (settings.context)()
+                .map_err(|error| format!("failed to create the GSS-API context: {error}"))?;
+            node.context = Some(SharedContext::new(context));
+            process_token(node, None)
+        }
         _ => Err(format!("unexpected method: {method}")),
+    }
+}
+
+// Sends the token of the context, and the protection level once the context is established
+fn process_token(
+    node: &mut Socks5ConnectNode,
+    token: Option<&[u8]>,
+) -> Result<Option<SocksMessage>, String> {
+    let (Some(context), Some(settings)) = (&node.context, &node.gssapi) else {
+        return Err(format!(
+            "got unexpected GSS-API message {}",
+            gssapi::MessageType::Authentication
+        ));
+    };
+    let (output, established) = {
+        let mut context = context.lock();
+        let output = context
+            .process(token)
+            .map_err(|error| format!("failed to set up the GSS-API context: {error}"))?;
+        (output, context.is_ready())
+    };
+    let protection = match established {
+        true => Some(
+            context
+                .encode_privacy_level(settings.privacy_level)
+                .map_err(|error| format!("failed to send the protection level: {error}"))?,
+        ),
+        false => None,
+    };
+    match (output, protection) {
+        (Some(token), protection) => {
+            node.next_packet = protection;
+            Ok(Some(SocksMessage::Socks5GssapiMessage {
+                message_type: gssapi::MessageType::Authentication,
+                token,
+            }))
+        }
+        (None, Some(protection)) => Ok(Some(protection)),
+        (None, None) => Err(String::from("the GSS-API context does not provide a token")),
+    }
+}
+
+fn handle_gssapi_message(
+    node: &mut Socks5ConnectNode,
+    destination: &Destination,
+    message_type: gssapi::MessageType,
+    token: &[u8],
+) -> Result<Option<SocksMessage>, String> {
+    let established = node
+        .context
+        .as_ref()
+        .is_some_and(|context| context.lock().is_ready());
+    match message_type {
+        gssapi::MessageType::Authentication if !established => process_token(node, Some(token)),
+        gssapi::MessageType::Protection if established => {
+            let (Some(context), Some(settings)) = (&node.context, &node.gssapi) else {
+                return Err(format!("got unexpected GSS-API message {message_type}"));
+            };
+            let chosen = context
+                .privacy_level(token)
+                .map_err(|error| format!("failed to read the protection level: {error}"))?;
+            // The server may ask for more protection, but not for less
+            if chosen != settings.privacy_level && chosen != PrivacyLevel::Confidentiality {
+                return Err(format!("unexpected protection level: {chosen}"));
+            }
+            node.wrapper = Some(Wrapper::new(context.clone(), chosen));
+            Ok(Socks5ConnectNode::command_request(destination))
+        }
+        gssapi::MessageType::Abort => Err(String::from(
+            "the server rejected the GSS-API authentication",
+        )),
+        message_type => Err(format!("got unexpected GSS-API message {message_type}")),
     }
 }
 

@@ -62,6 +62,10 @@ fn handle_internally(message: &SocksMessage, mut out: BytesMut) -> io::Result<By
         SocksMessage::Socks5PrivateAuthResponse { status } => {
             socks5_private_auth_response(&mut out, *status)
         }
+        SocksMessage::Socks5GssapiMessage {
+            message_type,
+            token,
+        } => socks5_gssapi_message(&mut out, *message_type, token),
         SocksMessage::Socks5CommandRequest {
             command_type,
             address,
@@ -169,6 +173,28 @@ fn socks5_private_auth_response(
 ) -> io::Result<()> {
     out.put_u8(1);
     out.put_u8(status.code());
+    Ok(())
+}
+
+fn socks5_gssapi_message(
+    out: &mut BytesMut,
+    message_type: gssapi::MessageType,
+    token: &[u8],
+) -> io::Result<()> {
+    if let gssapi::MessageType::Unknown(code) = message_type {
+        return Err(invalid(format!(
+            "GSS-API message type {code} is not supported"
+        )));
+    }
+    let length = u16::try_from(token.len())
+        .map_err(|_| invalid(format!("token may not be longer than {} bytes", u16::MAX)))?;
+    out.put_u8(1);
+    out.put_u8(message_type.code());
+    // An abort has no length and no token
+    if message_type != gssapi::MessageType::Abort {
+        out.put_u16(length);
+        out.put_slice(token);
+    }
     Ok(())
 }
 

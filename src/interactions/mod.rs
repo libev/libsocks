@@ -16,10 +16,12 @@
 
 pub mod authentication;
 mod connect_node;
+pub mod gssapi;
 mod secret;
 
 pub use authentication::Authentication;
 pub(crate) use connect_node::ConnectNode;
+pub use gssapi::{PrivacyLevel, SecurityContext};
 pub use secret::Secret;
 
 #[cfg(test)]
@@ -38,5 +40,15 @@ mod tests {
             "PRIVATE_128(128)"
         );
         assert_eq!(Authentication::from_code(0x10).to_string(), "UNKNOWN(16)");
+        assert_eq!(PrivacyLevel::from_code(0x02), PrivacyLevel::Confidentiality);
+        assert_eq!(PrivacyLevel::from_code(0x04).to_string(), "UNKNOWN(4)");
+        assert_eq!(
+            gssapi::MessageType::from_code(0xFF),
+            gssapi::MessageType::Abort
+        );
+        assert_eq!(
+            gssapi::MessageType::Encapsulation.to_string(),
+            "ENCAPSULATION(3)"
+        );
     }
 }

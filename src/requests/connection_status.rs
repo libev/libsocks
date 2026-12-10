@@ -39,6 +39,8 @@ pub enum ConnectionStatus {
     Socks5PrivateAuthRequest,
     /// A SOCKS5 subnegotiation response for private authentication.
     Socks5PrivateAuthResponse,
+    /// A SOCKS5 subnegotiation message for GSS-API authentication, of either side.
+    Socks5GssapiMessage,
     /// A SOCKS5 request detail message.
     Socks5CommandRequest,
     /// A response to a SOCKS5 request detail message.

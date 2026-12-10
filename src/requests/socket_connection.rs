@@ -15,6 +15,7 @@
  */
 
 use crate::entities::{Destination, SocksAddress};
+use crate::requests::wrapper::Wrapper;
 use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus, SocksMessage};
 use crate::utils::config::SocketConfig;
 use bytes::BytesMut;
@@ -120,6 +121,8 @@ pub(crate) struct SocketConnection {
     pub(crate) manager: SocketManager,
     pub(crate) socks4: bool,
     pub(crate) destination: Destination,
+    // GSS-API protects what the client gets
+    pub(crate) wrapper: Option<Wrapper>,
 }
 
 impl EventListener<BytesMut, BytesMut> for SocketConnection {}
@@ -130,16 +133,33 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
         self.manager
             .open_connection(channel.thread_channel().clone());
         debug!("{} connected to {}", remote(&self.client), self.destination);
-        reply(&self.client, self.socks4, Ok(()), &self.destination);
+        reply(
+            &self.client,
+            self.socks4,
+            Ok(()),
+            &self.destination,
+            self.wrapper.as_ref(),
+        );
         Ok(())
     }
 
     async fn on_message_received(
         &mut self,
-        _channel: &mut Channel,
+        channel: &mut Channel,
         message: BytesMut,
     ) -> io::Result<()> {
-        self.client.send_message(message).queue(|_| (), |_| ());
+        match encrypt(self.wrapper.as_ref(), message) {
+            Ok(message) => self.client.send_message(message).queue(|_| (), |_| ()),
+            Err(error) => {
+                debug!(
+                    "{} failed to protect the data of {}: {error}",
+                    remote(&self.client),
+                    self.destination
+                );
+                self.client.close().ok();
+                channel.close();
+            }
+        }
         Ok(())
     }
 
@@ -241,11 +261,20 @@ async fn connect(
     Err(error)
 }
 
+/// The data as it is without GSS-API, or protected in messages.
+pub(crate) fn encrypt(wrapper: Option<&Wrapper>, data: BytesMut) -> io::Result<BytesMut> {
+    match wrapper {
+        Some(wrapper) => wrapper.encrypt(&data),
+        None => Ok(data),
+    }
+}
+
 pub(crate) fn reply(
     client: &Client,
     socks4: bool,
     result: io::Result<()>,
     destination: &Destination,
+    wrapper: Option<&Wrapper>,
 ) {
     let message = if socks4 {
         let status = if result.is_ok() {
@@ -283,6 +312,7 @@ pub(crate) fn reply(
         }
     };
     let sent = crate::handle::encode(&message)
+        .and_then(|bytes| encrypt(wrapper, bytes))
         .map(|bytes| client.send_message(bytes).queue(|_| (), |_| ()));
     if result.is_err() || sent.is_err() {
         client.close().ok();
