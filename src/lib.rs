@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-//! This open source library implements the SOCKS4, SOCKS4a and SOCKS5 protocols for libev. It provides the encoder,
-//! the decoder and their related message types.
+//! This open source library implements the SOCKS4, SOCKS4a and SOCKS5 protocols for [`libev`]. It provides the
+//! encoder, the decoder and their related message types, and handlers for the client side of a connection via a server.
+//!
+//! Use [`Socks4SendHandler`] or [`Socks5SendHandler`] to connect to a destination via a server. Each handler is an
+//! event listener of a libev [`SocketManager`](libev::SocketManager).
+//!
+//! [`Socks4SendHandler`]: handle::Socks4SendHandler
+//! [`Socks5SendHandler`]: handle::Socks5SendHandler
 
 /// Entities representing the objects of the protocol, like addresses and versions.
 pub mod entities;
-/// The errors of the decoder.
+/// The errors of the decoder and the handlers.
 pub mod errors;
-/// The encoder and the decoder of the SOCKS messages.
+/// The events that the send handlers fire to the next listeners of the channel.
+pub mod events;
+/// The handlers that connect to a destination via a server, and the encoder and the decoder of the SOCKS messages.
 pub mod handle;
 /// The authentication of a client, with its methods and statuses.
 pub mod interactions;

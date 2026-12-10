@@ -15,9 +15,11 @@
  */
 
 mod address_type;
+mod destination;
 mod socks_address;
 mod socks_version;
 
 pub use address_type::AddressType;
+pub use destination::Destination;
 pub use socks_address::SocksAddress;
 pub use socks_version::SocksVersion;
