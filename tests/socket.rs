@@ -339,7 +339,7 @@ fn socks5_unexpected_auth_method() {
     let proxy = proxy(script(&[(b"\x05\x01\x00", b"\x05\xff")]), false);
     let seen = connect(Socks5SendHandler::host("example.com", 80).unwrap(), proxy);
     assert!(
-        seen[0].ends_with(", unexpected method: UNACCEPTED(255)"),
+        seen[0].ends_with(", unexpected authentication method: UNACCEPTED(255)"),
         "{seen:?}"
     );
     assert_eq!(seen[1], "disconnect");

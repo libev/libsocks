@@ -367,7 +367,7 @@ fn initial_response(
             node.context = Some(SharedContext::new(context));
             process_token(node, None)
         }
-        _ => Err(format!("unexpected method: {method}")),
+        _ => Err(format!("unexpected authentication method: {method}")),
     }
 }
 
@@ -530,11 +530,11 @@ mod tests {
         let error = node
             .handle_response(&destination(), initial(Authentication::Password))
             .unwrap_err();
-        assert_eq!(error, "unexpected method: PASSWORD(2)");
+        assert_eq!(error, "unexpected authentication method: PASSWORD(2)");
         let error = node
             .handle_response(&destination(), initial(Authentication::Unaccepted))
             .unwrap_err();
-        assert_eq!(error, "unexpected method: UNACCEPTED(255)");
+        assert_eq!(error, "unexpected authentication method: UNACCEPTED(255)");
         let error = node
             .handle_response(
                 &destination(),
@@ -590,7 +590,7 @@ mod tests {
         let error = node
             .handle_response(&destination(), initial(Authentication::Private(0x80)))
             .unwrap_err();
-        assert_eq!(error, "unexpected method: PRIVATE_128(128)");
+        assert_eq!(error, "unexpected authentication method: PRIVATE_128(128)");
         // The server may allow unauthenticated access after all
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Missing)),
@@ -667,7 +667,7 @@ mod tests {
         let error = node
             .handle_response(&destination(), initial(Authentication::Private(0x81)))
             .unwrap_err();
-        assert_eq!(error, "unexpected method: PRIVATE_129(129)");
+        assert_eq!(error, "unexpected authentication method: PRIVATE_129(129)");
         let failure = SocksMessage::Socks5PrivateAuthResponse {
             status: authentication::Status::Failure,
         };
