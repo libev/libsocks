@@ -1,6 +1,6 @@
 [package]
 name = "libev-socks"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.86"
 description = "A collection of SOCKS extensions for libev that make use with proxies easier"
