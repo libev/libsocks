@@ -37,6 +37,8 @@ pub(crate) type Socket = ThreadChannel<BytesMut, BytesMut>;
 
 type Channel = BufferedChannel<BytesMut, BytesMut>;
 
+pub(crate) type AddressFilter = dyn Fn(&SocketAddr) -> bool + Send + Sync;
+
 pub(crate) const MAX_PENDING_SIZE: usize = 1 << 16;
 
 /// Resolves the host names, shared by all channels and created when the first host has to be resolved
@@ -153,6 +155,16 @@ impl ListenerAdapter<BytesMut, BytesMut> for SocketConnection {
         Ok(())
     }
 
+    async fn on_channel_timeout(&mut self, channel: &mut Channel) -> io::Result<()> {
+        debug!(
+            "{} closing the connection to {} due to idle timeout",
+            remote(&self.client),
+            self.destination
+        );
+        channel.close();
+        Ok(())
+    }
+
     async fn write(&mut self, channel: &mut Channel, message: BytesMut) -> io::Result<()> {
         channel.write(message)
     }
@@ -175,12 +187,15 @@ pub(crate) async fn open_connection(
         .and_then(|id| pool.shard_by_id(id))
         .unwrap_or_else(|| pool.clone());
     // A connect timeout, and the keep alive of the socket
-    let manager = DefaultSocketManagerBuilder::new()
+    let builder = DefaultSocketManagerBuilder::new()
         .set_socket_pool(pool)
         .set_connect_timeout(config.connect_timeout())
-        .set_keep_alive_enable(true)
-        .add_event_listener(connection)
-        .build()?;
+        .set_keep_alive_enable(true);
+    let builder = match config.idle_timeout() {
+        Some(idle_timeout) => builder.set_afk_timeout(idle_timeout),
+        None => builder,
+    };
+    let manager = builder.add_event_listener(connection).build()?;
     let ips = match &destination.address {
         SocksAddress::Ipv4(ip) => vec![IpAddr::V4(*ip)],
         SocksAddress::Ipv6(ip) => vec![IpAddr::V6(*ip)],
@@ -195,19 +210,33 @@ pub(crate) async fn open_connection(
     let addresses = ips
         .into_iter()
         .map(|ip| SocketAddr::new(ip, destination.port));
-    connect(&manager, addresses).await
+    connect(&manager, addresses, config.address_filter().as_deref()).await
 }
 
 async fn connect(
     manager: &libev::SocketManager,
     addresses: impl Iterator<Item = SocketAddr>,
+    filter: Option<&AddressFilter>,
 ) -> io::Result<()> {
     let mut error = io::Error::new(io::ErrorKind::InvalidInput, "could not resolve the host");
+    let mut denied = false;
+    let mut tried = false;
     for address in addresses {
+        if filter.is_some_and(|allowed| !allowed(&address)) {
+            denied = true;
+            continue;
+        }
+        tried = true;
         match manager.connect(address)?.await {
             Ok(()) => return Ok(()),
             Err(failure) => error = failure,
         }
+    }
+    if denied && !tried {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the destination is not allowed",
+        ));
     }
     Err(error)
 }
@@ -238,6 +267,7 @@ pub(crate) fn reply(
             },
             Err(error) => {
                 let status = match error.kind() {
+                    io::ErrorKind::PermissionDenied => Socks5ResponseStatus::Forbidden,
                     io::ErrorKind::ConnectionRefused => Socks5ResponseStatus::ConnectionRefused,
                     io::ErrorKind::HostUnreachable => Socks5ResponseStatus::HostUnreachable,
                     io::ErrorKind::NetworkUnreachable => Socks5ResponseStatus::NetworkUnreachable,

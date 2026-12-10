@@ -529,6 +529,58 @@ fn authentication() {
 }
 
 #[test]
+fn address_filter() {
+    let allowed = echo();
+    let denied = echo();
+    let port = allowed.port();
+    let (manager, proxy) =
+        start(SocksReceiveHandler::new().set_address_filter(move |address| address.port() == port));
+
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\x00");
+    open_tunnel(&mut stream, allowed);
+    assert_echo(&mut stream);
+
+    // FORBIDDEN, for an address and for a host name that is resolved to the same address
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\x00");
+    exchange(
+        &mut stream,
+        &socks5_connect(denied),
+        b"\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00",
+    );
+    assert!(closed_by_peer(&mut stream));
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\x00");
+    let mut request = vec![0x05, 0x01, 0x00, 0x03, 9];
+    request.extend_from_slice(b"127.0.0.1");
+    request.extend_from_slice(&denied.port().to_be_bytes());
+    // A failure always has the IPv4 zero address, for any address type in the request
+    exchange(
+        &mut stream,
+        &request,
+        b"\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00",
+    );
+    assert!(closed_by_peer(&mut stream));
+
+    let mut stream = connect(proxy);
+    exchange(
+        &mut stream,
+        &socks4_request(allowed),
+        b"\x00\x5a\x00\x00\x00\x00\x00\x00",
+    );
+    assert_echo(&mut stream);
+    let mut stream = connect(proxy);
+    exchange(
+        &mut stream,
+        &socks4_request(denied),
+        b"\x00\x5b\x00\x00\x00\x00\x00\x00",
+    );
+    assert!(closed_by_peer(&mut stream));
+    manager.shutdown();
+}
+
+#[test]
 fn socks5_private_authentication() {
     let method = Authentication::Private(0x80);
     let (manager, proxy) = start(
@@ -624,6 +676,30 @@ fn the_send_handler_authenticates_with_a_private_method() {
     let seen = through_the_proxy(handler, proxy);
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(seen[0].ends_with(", status: FAILURE(255)"), "{seen:?}");
+    manager.shutdown();
+}
+
+#[test]
+fn idle_timeout() {
+    // The destination accepts the connection and says nothing
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let destination = listener.local_addr().unwrap();
+    let (closed, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        closed.send(closed_by_peer(&mut stream)).unwrap();
+    });
+    let (manager, proxy) =
+        start(SocksReceiveHandler::new().set_idle_timeout(Duration::from_millis(300)));
+    let mut stream = connect(proxy);
+    exchange(&mut stream, b"\x05\x01\x00", b"\x05\x00");
+    open_tunnel(&mut stream, destination);
+    // Neither side sends data, and the server closes both connections after the idle timeout
+    assert!(closed_by_peer(&mut stream));
+    assert!(receiver.recv_timeout(Duration::from_secs(5)).unwrap());
     manager.shutdown();
 }
 
