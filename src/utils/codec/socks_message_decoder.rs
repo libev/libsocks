@@ -161,7 +161,7 @@ fn socks5_initial_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError>
 fn socks5_password_auth_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
     let username = prefixed_string(input, "username")?;
-    let password = prefixed_string(input, "password")?;
+    let password = Secret::new(prefixed_string(input, "password")?);
     Ok(SocksMessage::Socks5PasswordAuthRequest { username, password })
 }
 
@@ -176,7 +176,7 @@ fn socks5_private_auth_request(input: &mut &[u8]) -> Result<SocksMessage, ReadEr
     check_version(input, 1, "authentication")?;
     let length = input.try_get_u8()? as usize;
     Ok(SocksMessage::Socks5PrivateAuthRequest {
-        token: take(input, length)?.to_vec(),
+        token: Secret::new(take(input, length)?.to_vec()),
     })
 }
 

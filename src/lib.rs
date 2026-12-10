@@ -34,7 +34,7 @@ pub mod events;
 /// The handlers that connect to a destination via a server or run a server, and the encoder and the decoder of the
 /// SOCKS messages.
 pub mod handle;
-/// The authentication of a client, with its methods and statuses.
+/// The authentication of a client, with its methods, statuses and secrets.
 pub mod interactions;
 /// The requests and responses of the protocol, with their command types and statuses.
 pub mod requests;

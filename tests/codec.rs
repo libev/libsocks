@@ -102,7 +102,7 @@ fn socks5() {
         ConnectionStatus::Socks5PasswordAuthRequest,
         SocksMessage::Socks5PasswordAuthRequest {
             username: "ada".into(),
-            password: "pw".into(),
+            password: Secret::new("pw".into()),
         },
         b"\x01\x03ada\x02pw",
     );
@@ -116,7 +116,7 @@ fn socks5() {
     round_trip(
         ConnectionStatus::Socks5PrivateAuthRequest,
         SocksMessage::Socks5PrivateAuthRequest {
-            token: vec![1, 2, 3],
+            token: Secret::new(vec![1, 2, 3]),
         },
         b"\x01\x03\x01\x02\x03",
     );
@@ -374,7 +374,7 @@ fn initial_request_encoding_accepts_max_number_of_auth_methods() {
 fn password_auth_request_encoding_checks_the_length() {
     let request = |username: usize, password: usize| SocksMessage::Socks5PasswordAuthRequest {
         username: "a".repeat(username),
-        password: "a".repeat(password),
+        password: Secret::new("a".repeat(password)),
     };
     assert!(encoded(&request(255, 4)).is_ok());
     assert!(encoded(&request(4, 255)).is_ok());
@@ -385,7 +385,7 @@ fn password_auth_request_encoding_checks_the_length() {
 #[test]
 fn private_auth_request_encoding_checks_the_length() {
     let request = |length| SocksMessage::Socks5PrivateAuthRequest {
-        token: vec![0; length],
+        token: Secret::new(vec![0; length]),
     };
     assert!(encoded(&request(255)).is_ok());
     invalid_field_length(&request(256));
@@ -553,7 +553,7 @@ fn command_response_decoder_including_host() {
 fn password_auth_request_decoder() {
     let message = SocksMessage::Socks5PasswordAuthRequest {
         username: "testUsername".into(),
-        password: "testPassword".into(),
+        password: Secret::new("testPassword".into()),
     };
     assert_eq!(
         decoded(ConnectionStatus::Socks5PasswordAuthRequest, &message),
@@ -584,7 +584,7 @@ fn private_auth_request_decoder_keeps_the_remaining_bytes() {
     assert_eq!(
         message,
         SocksMessage::Socks5PrivateAuthRequest {
-            token: vec![1, 2, 3, 4]
+            token: Secret::new(vec![1, 2, 3, 4])
         }
     );
     assert_eq!(&bytes[length..], b"GET");
@@ -671,7 +671,7 @@ fn decoder_errors() {
 fn password_auth_request_is_ascii() {
     let request = |username: &str, password: &str| SocksMessage::Socks5PasswordAuthRequest {
         username: username.into(),
-        password: password.into(),
+        password: Secret::new(password.into()),
     };
     assert!(encoded(&request("username", "password")).is_ok());
     for (username, password, field) in [

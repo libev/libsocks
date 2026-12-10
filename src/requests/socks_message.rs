@@ -15,7 +15,7 @@
  */
 
 use crate::entities::{SocksAddress, SocksVersion};
-use crate::interactions::{Authentication, authentication};
+use crate::interactions::{Authentication, Secret, authentication};
 use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus, SocksCommandType};
 use std::net::Ipv4Addr;
 
@@ -60,7 +60,7 @@ pub enum SocksMessage {
         /// The username of this request.
         username: String,
         /// The password of this request.
-        password: String,
+        password: Secret<String>,
     },
     /// A SOCKS5 subnegotiation response for username-password authentication, as defined in
     /// [section 2 of RFC 1929](https://www.rfc-editor.org/rfc/rfc1929#section-2).
@@ -74,7 +74,7 @@ pub enum SocksMessage {
     /// private authentication methods.
     Socks5PrivateAuthRequest {
         /// The private token of this request.
-        token: Vec<u8>,
+        token: Secret<Vec<u8>>,
     },
     /// A SOCKS5 subnegotiation response for private authentication.
     Socks5PrivateAuthResponse {
