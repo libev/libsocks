@@ -458,12 +458,12 @@ impl SocksReceiveHandler {
                 let output = context.lock().process(Some(token));
                 match output {
                     Ok(output) => {
-                        if let Some(token) = output {
+                        if !output.is_empty() {
                             self.send(
                                 channel,
                                 SocksMessage::Socks5GssapiMessage {
                                     message_type,
-                                    token,
+                                    token: output,
                                 },
                             )
                             .await?;

@@ -398,15 +398,15 @@ fn process_token(
         false => None,
     };
     match (output, protection) {
-        (Some(token), protection) => {
+        (token, protection) if !token.is_empty() => {
             node.next_packet = protection;
             Ok(Some(SocksMessage::Socks5GssapiMessage {
                 message_type: gssapi::MessageType::Authentication,
                 token,
             }))
         }
-        (None, Some(protection)) => Ok(Some(protection)),
-        (None, None) => Err(String::from("the GSS-API context does not provide a token")),
+        (_, Some(protection)) => Ok(Some(protection)),
+        (_, None) => Err(String::from("the GSS-API context does not provide a token")),
     }
 }
 

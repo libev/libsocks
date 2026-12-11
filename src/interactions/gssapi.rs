@@ -24,7 +24,8 @@ use std::io;
 /// The handlers send its tokens until it is established, agree on the protection level with it, and then protect
 /// every message of the connection with it. Implement it with the GSS-API library of your platform.
 pub trait SecurityContext: Send {
-    /// Processes the token of the remote side and returns the token to send to it, if there is one.
+    /// Processes the token of the remote side and returns the token to send to it, or an empty one if there is
+    /// nothing to send.
     ///
     /// The token is `None` for the first call of a client. This is `gss_init_sec_context` on a client and
     /// `gss_accept_sec_context` on a server.
@@ -32,7 +33,7 @@ pub trait SecurityContext: Send {
     /// # Errors
     ///
     /// Returns an error if the context cannot be established.
-    fn process(&mut self, token: Option<&[u8]>) -> io::Result<Option<Vec<u8>>>;
+    fn process(&mut self, token: Option<&[u8]>) -> io::Result<Vec<u8>>;
 
     /// Tells whether the context is established.
     fn is_ready(&self) -> bool;

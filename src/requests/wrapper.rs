@@ -142,12 +142,12 @@ pub(crate) mod tests {
     }
 
     impl SecurityContext for MarkedContext {
-        fn process(&mut self, token: Option<&[u8]>) -> io::Result<Option<Vec<u8>>> {
+        fn process(&mut self, token: Option<&[u8]>) -> io::Result<Vec<u8>> {
             self.steps += 1;
             match token {
-                None => Ok(Some(b"client".to_vec())),
-                Some(b"client") => Ok(Some(b"server".to_vec())),
-                Some(b"server") => Ok(None),
+                None => Ok(b"client".to_vec()),
+                Some(b"client") => Ok(b"server".to_vec()),
+                Some(b"server") => Ok(Vec::new()),
                 Some(_) => Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "wrong token",
