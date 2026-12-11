@@ -254,7 +254,7 @@ async fn connect(
     addresses: impl Iterator<Item = SocketAddr>,
     filter: Option<&AddressFilter>,
 ) -> io::Result<()> {
-    let mut error = io::Error::new(io::ErrorKind::InvalidInput, "could not resolve the host");
+    let mut error = None;
     let mut denied = false;
     let mut tried = false;
     for address in addresses {
@@ -265,7 +265,7 @@ async fn connect(
         tried = true;
         match manager.connect(address)?.await {
             Ok(()) => return Ok(()),
-            Err(failure) => error = failure,
+            Err(failure) => error = Some(failure),
         }
     }
     if denied && !tried {
@@ -274,7 +274,9 @@ async fn connect(
             "the destination is not allowed",
         ));
     }
-    Err(error)
+    Err(error.unwrap_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "could not resolve the host")
+    }))
 }
 
 /// The data as it is without GSS-API, or protected in messages.
