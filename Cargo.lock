@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "libev-socks"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "bytes",
  "idna",
