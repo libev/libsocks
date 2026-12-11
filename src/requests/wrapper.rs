@@ -15,9 +15,9 @@
  */
 
 use crate::interactions::{PrivacyLevel, SecurityContext, gssapi};
-use crate::requests::{ConnectionStatus, SocksMessage};
+use crate::requests::SocksMessage;
 use crate::utils::codec::{socks_message_decoder, socks_message_encoder};
-use bytes::{Buf, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -107,25 +107,24 @@ impl Wrapper {
     /// Returns the data of the complete messages at the start of the buffer, and leaves the rest of the bytes in it.
     pub(crate) fn decrypt(&self, buffer: &mut BytesMut) -> io::Result<BytesMut> {
         let mut data = BytesMut::new();
-        while let Some((message, length)) =
-            socks_message_decoder::handle(ConnectionStatus::Socks5GssapiMessage, buffer)?
-        {
-            buffer.advance(length);
-            match message {
-                SocksMessage::Socks5GssapiMessage {
-                    message_type: gssapi::MessageType::Encapsulation,
-                    token,
-                } => {
-                    data.extend_from_slice(&self.context.lock().decrypt(&token)?);
-                }
-                message => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("unexpected message: {message:?}"),
-                    ));
-                }
+        let mut input = &buffer[..];
+        while let Some((message_type, token)) = socks_message_decoder::message(&mut input)? {
+            if message_type != gssapi::MessageType::Encapsulation {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unexpected message: {message_type:?}"),
+                ));
+            }
+            let message = self.context.lock().decrypt(token)?;
+            // The first message is moved, not copied
+            if data.is_empty() {
+                data = BytesMut::from(Bytes::from(message));
+            } else {
+                data.extend_from_slice(&message);
             }
         }
+        let length = buffer.len() - input.len();
+        buffer.advance(length);
         Ok(data)
     }
 }
@@ -185,6 +184,10 @@ pub(crate) mod tests {
         assert_eq!(wrapper.decrypt(&mut buffer).unwrap().len(), MAX_CHUNK_SIZE);
         buffer.extend_from_slice(&encrypted[encrypted.len() - 1..]);
         assert_eq!(&wrapper.decrypt(&mut buffer).unwrap()[..], &[7]);
+        assert!(buffer.is_empty());
+        // Both messages at once
+        let mut buffer = encrypted.clone();
+        assert_eq!(&wrapper.decrypt(&mut buffer).unwrap()[..], &data[..]);
         assert!(buffer.is_empty());
         // The protection level
         let message = context

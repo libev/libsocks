@@ -188,6 +188,7 @@ fn socks5_gssapi_message(
     }
     let length = u16::try_from(token.len())
         .map_err(|_| invalid(format!("token may not be longer than {} bytes", u16::MAX)))?;
+    out.reserve(4 + token.len());
     out.put_u8(1);
     out.put_u8(message_type.code());
     // An abort has no length and no token

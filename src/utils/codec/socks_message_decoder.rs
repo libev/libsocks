@@ -200,12 +200,30 @@ fn socks5_private_auth_response(input: &mut &[u8]) -> Result<SocksMessage, ReadE
     })
 }
 
-fn socks5_gssapi_message(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+/// Decodes a single GSS-API message from the start of the input, without a copy of its token, and moves the input
+/// past it.
+///
+/// Returns the type and the token, or `None` if more bytes are needed; the input is then left as it is.
+pub(crate) fn message<'a>(
+    input: &mut &'a [u8],
+) -> Result<Option<(gssapi::MessageType, &'a [u8])>, DecoderError> {
+    let mut rest = *input;
+    match token(&mut rest) {
+        Ok(message) => {
+            *input = rest;
+            Ok(Some(message))
+        }
+        Err(ReadError::Incomplete) => Ok(None),
+        Err(ReadError::Invalid(error)) => Err(error),
+    }
+}
+
+fn token<'a>(input: &mut &'a [u8]) -> Result<(gssapi::MessageType, &'a [u8]), ReadError> {
     check_version(input, 1, "authentication")?;
     let message_type = gssapi::MessageType::from_code(input.try_get_u8()?);
     let token = match message_type {
         // An abort has no length and no token
-        gssapi::MessageType::Abort => Vec::new(),
+        gssapi::MessageType::Abort => &[][..],
         gssapi::MessageType::Unknown(code) => {
             return Err(DecoderError::InvalidValue {
                 message: format!("GSS-API message type {code} is not supported"),
@@ -214,12 +232,17 @@ fn socks5_gssapi_message(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
         }
         _ => {
             let length = input.try_get_u16()? as usize;
-            take(input, length)?.to_vec()
+            take(input, length)?
         }
     };
+    Ok((message_type, token))
+}
+
+fn socks5_gssapi_message(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
+    let (message_type, token) = token(input)?;
     Ok(SocksMessage::Socks5GssapiMessage {
         message_type,
-        token,
+        token: token.to_vec(),
     })
 }
 
