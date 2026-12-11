@@ -711,16 +711,16 @@ struct MarkedContext {
 }
 
 impl SecurityContext for MarkedContext {
-    fn process(&mut self, token: Option<&[u8]>) -> io::Result<Option<Vec<u8>>> {
+    fn process(&mut self, token: Option<&[u8]>) -> io::Result<Vec<u8>> {
         match token {
-            None => Ok(Some(self.first.to_vec())),
+            None => Ok(self.first.to_vec()),
             Some(b"hello") => {
                 self.established = true;
-                Ok(Some(b"welcome".to_vec()))
+                Ok(b"welcome".to_vec())
             }
             Some(b"welcome") => {
                 self.established = true;
-                Ok(None)
+                Ok(Vec::new())
             }
             Some(_) => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
