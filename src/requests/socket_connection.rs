@@ -42,6 +42,8 @@ pub(crate) type AddressFilter = dyn Fn(&SocketAddr) -> bool + Send + Sync;
 
 pub(crate) const MAX_PENDING_SIZE: usize = 1 << 16;
 
+type Lookup = LookupAction<Vec<IpAddr>>;
+
 /// Resolves the host names, shared by all channels and created when the first host has to be resolved
 #[derive(Clone, Default)]
 pub(crate) struct LookupClient {
@@ -49,7 +51,7 @@ pub(crate) struct LookupClient {
 }
 
 impl LookupClient {
-    fn retrieve_all_by_name(&self, host: &str) -> io::Result<LookupAction<Vec<IpAddr>>> {
+    fn retrieve_all_by_name(&self, host: &str) -> io::Result<Lookup> {
         if let Some(origin) = self.manager.get() {
             return Ok(origin.manager.retrieve_all_by_name(host));
         }

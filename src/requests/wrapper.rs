@@ -27,21 +27,23 @@ const MAX_CHUNK_SIZE: usize = 1 << 15;
 
 pub(crate) type ContextFactory = dyn Fn() -> io::Result<Box<dyn SecurityContext>> + Send + Sync;
 
+type Context = Box<dyn SecurityContext>;
+
 /// The security context of a connection, shared by the handshake, the channel of the client and the channel of the
 /// destination.
 #[derive(Clone)]
 pub(crate) struct SharedContext {
-    context: Arc<Mutex<Box<dyn SecurityContext>>>,
+    context: Arc<Mutex<Context>>,
 }
 
 impl SharedContext {
-    pub(crate) fn new(context: Box<dyn SecurityContext>) -> Self {
+    pub(crate) fn new(context: Context) -> Self {
         Self {
             context: Arc::new(Mutex::new(context)),
         }
     }
 
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Box<dyn SecurityContext>> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Context> {
         self.context.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
