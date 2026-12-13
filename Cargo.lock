@@ -297,9 +297,9 @@ dependencies = [
 
 [[package]]
 name = "libudp-dns"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc97c851acb8680e6fc7f2475477e623921c1a542e80a19daacc8877d09f3b87"
+checksum = "bc85319633c2f65c36932e7fef446dc38ffe17f2d1d2e79af4a6477119191352"
 dependencies = [
  "bytes",
  "getifaddrs",
