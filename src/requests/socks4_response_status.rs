@@ -17,16 +17,17 @@
 use std::fmt;
 
 /// The status of a SOCKS4a response.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Socks4ResponseStatus {
     /// The request was granted.
-    Success,
+    Success = 0x5a,
     /// The request was rejected or failed.
-    RejectedOrFailed,
+    RejectedOrFailed = 0x5b,
     /// The request was rejected because the server could not connect to the identd of the client.
-    IdentdUnreachable,
+    IdentdUnreachable = 0x5c,
     /// The request was rejected because the identd of the client reported a different user ID.
-    IdentdAuthFailure,
+    IdentdAuthFailure = 0x5d,
     /// A status that is not defined by the protocol, with its code.
     Unknown(u8),
 }

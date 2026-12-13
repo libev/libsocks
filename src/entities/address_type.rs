@@ -17,14 +17,15 @@
 use std::fmt;
 
 /// The type of address in a SOCKS5 command request and response.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AddressType {
     /// An IPv4 address.
-    Ipv4,
+    Ipv4 = 0x01,
     /// A host name.
-    Host,
+    Host = 0x03,
     /// An IPv6 address.
-    Ipv6,
+    Ipv6 = 0x04,
     /// A type that is not defined by the protocol, with its code.
     Unknown(u8),
 }

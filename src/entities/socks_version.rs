@@ -17,14 +17,15 @@
 use std::fmt;
 
 /// The version of SOCKS protocol.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SocksVersion {
     /// SOCKS protocol version 4a (or 4).
-    Socks4a,
+    Socks4a = 4,
     /// SOCKS protocol version 5.
-    Socks5,
+    Socks5 = 5,
     /// Unknown protocol version.
-    Unknown,
+    Unknown = 0xFF,
 }
 
 impl SocksVersion {
@@ -41,11 +42,7 @@ impl SocksVersion {
     /// Returns the value of the version field, as defined in the protocol specification. `0xFF` for
     /// [`Unknown`](Self::Unknown).
     pub fn code(self) -> u8 {
-        match self {
-            Self::Socks4a => 4,
-            Self::Socks5 => 5,
-            Self::Unknown => 0xFF,
-        }
+        self as u8
     }
 }
 

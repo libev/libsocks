@@ -54,15 +54,16 @@ pub trait SecurityContext: Send {
 }
 
 /// The protection level of the messages after the context is established.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PrivacyLevel {
     /// Every message is protected with integrity.
-    Integrity,
+    Integrity = 0x01,
     /// Every message is protected with integrity and confidentiality.
-    Confidentiality,
+    Confidentiality = 0x02,
     /// Each message is protected with integrity or confidentiality, as the local configuration chooses. The handlers
     /// choose confidentiality.
-    Selective,
+    Selective = 0x03,
     /// A level that is not defined.
     Unknown(u8),
 }
@@ -107,18 +108,19 @@ impl fmt::Display for PrivacyLevel {
 }
 
 /// The type of a GSS-API message.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MessageType {
     /// A token of the context setup.
-    Authentication,
+    Authentication = 0x01,
     /// The protection level, protected by the context.
-    Protection,
+    Protection = 0x02,
     /// A message of the connection, protected by the context.
-    Encapsulation,
+    Encapsulation = 0x03,
     /// The server refuses the client. It has no token.
-    Abort,
+    Abort = 0xFF,
     /// A type that is not defined.
-    Unknown(u8),
+    Unknown(u8) = 0x00,
 }
 
 impl MessageType {
