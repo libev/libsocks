@@ -115,12 +115,12 @@ fn socks4_command_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> 
     } else {
         SocksAddress::Ipv4(ip)
     };
-    Ok(SocksMessage::Socks4CommandRequest {
+    Ok(EntityBuilder::socks4_command_request(
         command_type,
         address,
         port,
         user_id,
-    })
+    ))
 }
 
 fn socks4_command_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
@@ -128,11 +128,9 @@ fn socks4_command_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError>
     let status = Socks4ResponseStatus::from_code(input.try_get_u8()?);
     let port = input.try_get_u16()?;
     let address = Ipv4Addr::from(input.try_get_u32()?);
-    Ok(SocksMessage::Socks4CommandResponse {
-        status,
-        address,
-        port,
-    })
+    Ok(EntityBuilder::socks4_command_response(
+        status, address, port,
+    ))
 }
 
 fn socks5_initial_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
@@ -149,21 +147,23 @@ fn socks5_initial_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> 
         .iter()
         .map(|&method| Authentication::from_code(method))
         .collect();
-    Ok(SocksMessage::Socks5InitialRequest { methods })
+    Ok(EntityBuilder::socks5_initial_request(methods))
 }
 
 fn socks5_initial_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 5, "protocol")?;
-    Ok(SocksMessage::Socks5InitialResponse {
-        method: Authentication::from_code(input.try_get_u8()?),
-    })
+    Ok(EntityBuilder::socks5_initial_response(
+        Authentication::from_code(input.try_get_u8()?),
+    ))
 }
 
 fn socks5_password_auth_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
     let username = credential(input, "username")?;
-    let password = Secret::new(credential(input, "password")?);
-    Ok(SocksMessage::Socks5PasswordAuthRequest { username, password })
+    let password = credential(input, "password")?;
+    Ok(EntityBuilder::socks5_password_auth_request(
+        username, password,
+    ))
 }
 
 // RFC 1929 allows any bytes, from 1 to 255 of them
@@ -180,24 +180,24 @@ fn credential(input: &mut &[u8], field: &str) -> Result<Vec<u8>, ReadError> {
 
 fn socks5_password_auth_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
-    Ok(SocksMessage::Socks5PasswordAuthResponse {
-        status: authentication::Status::from_code(input.try_get_u8()?),
-    })
+    Ok(EntityBuilder::socks5_password_auth_response(
+        authentication::Status::from_code(input.try_get_u8()?),
+    ))
 }
 
 fn socks5_private_auth_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
     let length = input.try_get_u8()? as usize;
-    Ok(SocksMessage::Socks5PrivateAuthRequest {
-        token: Secret::new(take(input, length)?.to_vec()),
-    })
+    Ok(EntityBuilder::socks5_private_auth_request(
+        take(input, length)?.to_vec(),
+    ))
 }
 
 fn socks5_private_auth_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     check_version(input, 1, "authentication")?;
-    Ok(SocksMessage::Socks5PrivateAuthResponse {
-        status: authentication::Status::from_code(input.try_get_u8()?),
-    })
+    Ok(EntityBuilder::socks5_private_auth_response(
+        authentication::Status::from_code(input.try_get_u8()?),
+    ))
 }
 
 /// Decodes a single GSS-API message from the start of the input, without a copy of its token, and moves the input
@@ -240,10 +240,10 @@ fn token<'a>(input: &mut &'a [u8]) -> Result<(gssapi::MessageType, &'a [u8]), Re
 
 fn socks5_gssapi_message(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
     let (message_type, token) = token(input)?;
-    Ok(SocksMessage::Socks5GssapiMessage {
+    Ok(EntityBuilder::socks5_gssapi_message(
         message_type,
-        token: token.to_vec(),
-    })
+        token.to_vec(),
+    ))
 }
 
 fn socks5_command_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
@@ -252,11 +252,11 @@ fn socks5_command_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> 
     input.try_get_u8()?; // RSV
     let address = address(input)?;
     let port = input.try_get_u16()?;
-    Ok(SocksMessage::Socks5CommandRequest {
+    Ok(EntityBuilder::socks5_command_request(
         command_type,
         address,
         port,
-    })
+    ))
 }
 
 fn socks5_command_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
@@ -265,9 +265,7 @@ fn socks5_command_response(input: &mut &[u8]) -> Result<SocksMessage, ReadError>
     input.try_get_u8()?; // RSV
     let address = address(input)?;
     let port = input.try_get_u16()?;
-    Ok(SocksMessage::Socks5CommandResponse {
-        status,
-        address,
-        port,
-    })
+    Ok(EntityBuilder::socks5_command_response(
+        status, address, port,
+    ))
 }

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+use crate::entities::EntityBuilder;
 use crate::interactions::{PrivacyLevel, SecurityContext, gssapi};
 use crate::requests::SocksMessage;
 use crate::utils::codec::{socks_message_decoder, socks_message_encoder};
@@ -53,10 +54,10 @@ impl SharedContext {
         privacy_level: PrivacyLevel,
     ) -> io::Result<SocksMessage> {
         let token = self.lock().encrypt(false, &[privacy_level.code()])?;
-        Ok(SocksMessage::Socks5GssapiMessage {
-            message_type: gssapi::MessageType::Protection,
+        Ok(EntityBuilder::socks5_gssapi_message(
+            gssapi::MessageType::Protection,
             token,
-        })
+        ))
     }
 
     /// The protection level of a message of the remote side.
@@ -97,10 +98,8 @@ impl Wrapper {
         let mut out = BytesMut::new();
         for chunk in data.chunks(MAX_CHUNK_SIZE) {
             let token = self.context.lock().encrypt(self.confidential, chunk)?;
-            let message = SocksMessage::Socks5GssapiMessage {
-                message_type: gssapi::MessageType::Encapsulation,
-                token,
-            };
+            let message =
+                EntityBuilder::socks5_gssapi_message(gssapi::MessageType::Encapsulation, token);
             out.unsplit(socks_message_encoder::handle(&message)?);
         }
         Ok(out)
@@ -197,10 +196,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             message,
-            SocksMessage::Socks5GssapiMessage {
-                message_type: gssapi::MessageType::Protection,
-                token: vec![b'i', 1]
-            }
+            EntityBuilder::socks5_gssapi_message(gssapi::MessageType::Protection, vec![b'i', 1])
         );
         assert_eq!(
             context.privacy_level(&[b'i', 2]).unwrap(),

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use crate::entities::{Destination, SocksAddress};
+use crate::entities::{Destination, EntityBuilder, SocksAddress};
 use crate::errors::DecoderError;
 use crate::handle::SocksMessageHandler;
 use crate::interactions::{Authentication, PrivacyLevel, SecurityContext, authentication, gssapi};
@@ -282,41 +282,46 @@ impl SocksReceiveHandler {
         request: SocksMessage,
     ) -> io::Result<()> {
         match request {
-            SocksMessage::Socks4CommandRequest {
-                command_type,
-                address,
-                port,
-                ..
-            } => {
-                self.socks4_command_request(channel, client, command_type, address, port)
+            SocksMessage::Socks4CommandRequest(request) => {
+                self.socks4_command_request(
+                    channel,
+                    client,
+                    request.command_type,
+                    request.address,
+                    request.port,
+                )
+                .await?
+            }
+            SocksMessage::Socks5InitialRequest(request) => {
+                self.socks5_initial_request(channel, client, &request.methods)
                     .await?
             }
-            SocksMessage::Socks5InitialRequest { methods } => {
-                self.socks5_initial_request(channel, client, &methods)
+            SocksMessage::Socks5PasswordAuthRequest(request) => {
+                self.socks5_password_auth_request(
+                    channel,
+                    client,
+                    &request.username,
+                    request.password.value(),
+                )
+                .await?
+            }
+            SocksMessage::Socks5PrivateAuthRequest(request) => {
+                self.socks5_private_auth_request(channel, client, request.token.value())
                     .await?
             }
-            SocksMessage::Socks5PasswordAuthRequest { username, password } => {
-                self.socks5_password_auth_request(channel, client, &username, password.value())
+            SocksMessage::Socks5GssapiMessage(message) => {
+                self.socks5_gssapi_message(channel, client, message.message_type, &message.token)
                     .await?
             }
-            SocksMessage::Socks5PrivateAuthRequest { token } => {
-                self.socks5_private_auth_request(channel, client, token.value())
-                    .await?
-            }
-            SocksMessage::Socks5GssapiMessage {
-                message_type,
-                token,
-            } => {
-                self.socks5_gssapi_message(channel, client, message_type, &token)
-                    .await?
-            }
-            SocksMessage::Socks5CommandRequest {
-                command_type,
-                address,
-                port,
-            } => {
-                self.socks5_command_request(channel, client, command_type, address, port)
-                    .await?
+            SocksMessage::Socks5CommandRequest(request) => {
+                self.socks5_command_request(
+                    channel,
+                    client,
+                    request.command_type,
+                    request.address,
+                    request.port,
+                )
+                .await?
             }
             other => on_unknown_message(channel, client, &other),
         }
@@ -345,11 +350,7 @@ impl SocksReceiveHandler {
         let status = Socks4ResponseStatus::RejectedOrFailed;
         self.send(
             channel,
-            SocksMessage::Socks4CommandResponse {
-                status,
-                address: Ipv4Addr::UNSPECIFIED,
-                port: 0,
-            },
+            EntityBuilder::socks4_command_response(status, Ipv4Addr::UNSPECIFIED, 0),
         )
         .await?;
         channel.close();
@@ -389,7 +390,7 @@ impl SocksReceiveHandler {
         } else {
             debug!("{client} socks5 authentication method {method}");
         }
-        self.send(channel, SocksMessage::Socks5InitialResponse { method })
+        self.send(channel, EntityBuilder::socks5_initial_response(method))
             .await?;
         self.status = match method {
             Authentication::Missing => Some(ConnectionStatus::Socks5CommandRequest),
@@ -415,7 +416,7 @@ impl SocksReceiveHandler {
             .authentication
             .as_ref()
             .is_some_and(|authenticate| authenticate(username, password));
-        let response = |status| SocksMessage::Socks5PasswordAuthResponse { status };
+        let response = EntityBuilder::socks5_password_auth_response;
         self.authenticated(channel, client, "password", allowed, response)
             .await
     }
@@ -430,7 +431,7 @@ impl SocksReceiveHandler {
             .token
             .as_ref()
             .is_some_and(|(_, authenticate)| authenticate(token));
-        let response = |status| SocksMessage::Socks5PrivateAuthResponse { status };
+        let response = EntityBuilder::socks5_private_auth_response;
         self.authenticated(channel, client, "private", allowed, response)
             .await
     }
@@ -461,10 +462,7 @@ impl SocksReceiveHandler {
                         if !output.is_empty() {
                             self.send(
                                 channel,
-                                SocksMessage::Socks5GssapiMessage {
-                                    message_type,
-                                    token: output,
-                                },
+                                EntityBuilder::socks5_gssapi_message(message_type, output),
                             )
                             .await?;
                         }
@@ -537,10 +535,7 @@ impl SocksReceiveHandler {
     /// Refuses a GSS-API authentication and closes the channel.
     async fn reject(&mut self, channel: &mut Channel, client: &str, cause: &str) -> io::Result<()> {
         warn!("{client} socks5 GSS-API authentication failed: {cause}");
-        let message = SocksMessage::Socks5GssapiMessage {
-            message_type: gssapi::MessageType::Abort,
-            token: Vec::new(),
-        };
+        let message = EntityBuilder::socks5_gssapi_message(gssapi::MessageType::Abort, Vec::new());
         self.send(channel, message).await?;
         channel.close();
         Ok(())
@@ -565,11 +560,7 @@ impl SocksReceiveHandler {
         let address = SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED);
         self.send(
             channel,
-            SocksMessage::Socks5CommandResponse {
-                status,
-                address,
-                port: 0,
-            },
+            EntityBuilder::socks5_command_response(status, address, 0),
         )
         .await?;
         channel.close();
@@ -620,11 +611,7 @@ impl SocksReceiveHandler {
             let address = SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED);
             self.send(
                 channel,
-                SocksMessage::Socks5CommandResponse {
-                    status: response,
-                    address,
-                    port: 0,
-                },
+                EntityBuilder::socks5_command_response(response, address, 0),
             )
             .await?;
         } else {

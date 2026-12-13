@@ -15,6 +15,7 @@
  */
 
 mod connection_status;
+mod messages;
 pub(crate) mod socket_client;
 pub(crate) mod socket_connection;
 mod socks4_response_status;
@@ -24,6 +25,7 @@ mod socks_message;
 pub(crate) mod wrapper;
 
 pub use connection_status::ConnectionStatus;
+pub use messages::*;
 pub use socks_command_type::SocksCommandType;
 pub use socks_message::SocksMessage;
 pub use socks4_response_status::Socks4ResponseStatus;

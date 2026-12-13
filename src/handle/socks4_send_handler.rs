@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use crate::entities::Destination;
+use crate::entities::{Destination, EntityBuilder};
 use crate::interactions::ConnectNode;
 use crate::requests::socket_client::{Channel, SocketClient};
 use crate::requests::{Socks4ResponseStatus, SocksCommandType, SocksMessage};
@@ -156,12 +156,12 @@ impl ConnectNode for Socks4ConnectNode {
 
     fn run(&mut self, destination: &Destination) -> SocksMessage {
         self.done = false;
-        SocksMessage::Socks4CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: destination.address.clone(),
-            port: destination.port,
-            user_id: self.username.clone().unwrap_or_default(),
-        }
+        EntityBuilder::socks4_command_request(
+            SocksCommandType::Connect,
+            destination.address.clone(),
+            destination.port,
+            self.username.clone().unwrap_or_default(),
+        )
     }
 
     fn handle_response(
@@ -170,7 +170,9 @@ impl ConnectNode for Socks4ConnectNode {
         response: SocksMessage,
     ) -> Result<Option<SocksMessage>, String> {
         match response {
-            SocksMessage::Socks4CommandResponse { status, .. } => command_response(self, status),
+            SocksMessage::Socks4CommandResponse(response) => {
+                command_response(self, response.status)
+            }
             message => Err(format!("unexpected message: {message:?}")),
         }
     }
@@ -200,11 +202,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     fn response(status: Socks4ResponseStatus) -> SocksMessage {
-        SocksMessage::Socks4CommandResponse {
-            status,
-            address: Ipv4Addr::UNSPECIFIED,
-            port: 0,
-        }
+        EntityBuilder::socks4_command_response(status, Ipv4Addr::UNSPECIFIED, 0)
     }
 
     #[test]
@@ -220,12 +218,12 @@ mod tests {
         );
         let destination = Destination::new(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80).into());
         let mut node = handler.client.node().clone();
-        let request = SocksMessage::Socks4CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
-            port: 80,
-            user_id: String::new(),
-        };
+        let request = EntityBuilder::socks4_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+            80,
+            String::new(),
+        );
         assert_eq!(node.run(&destination), request);
         assert!(!node.is_done());
         let error = node
@@ -259,12 +257,12 @@ mod tests {
         );
         assert_eq!(handler.destination().to_string(), "example.com:80");
         let destination = Destination::host(String::from("example.com"), 80).unwrap();
-        let request = SocksMessage::Socks4CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: SocksAddress::Host(String::from("example.com")),
-            port: 80,
-            user_id: String::from("ada"),
-        };
+        let request = EntityBuilder::socks4_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Host(String::from("example.com")),
+            80,
+            String::from("ada"),
+        );
         assert_eq!(handler.client.node().clone().run(&destination), request);
         // An empty username counts as missing
         let handler = Socks4SendHandler::host("example.com", 80)

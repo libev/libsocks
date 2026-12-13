@@ -53,31 +53,31 @@ fn round_trip(status: ConnectionStatus, message: SocksMessage, bytes: &[u8]) {
 fn socks4() {
     round_trip(
         ConnectionStatus::Socks4CommandRequest,
-        SocksMessage::Socks4CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: SocksAddress::Ipv4(Ipv4Addr::new(10, 0, 0, 1)),
-            port: 80,
-            user_id: "ada".into(),
-        },
+        EntityBuilder::socks4_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Ipv4(Ipv4Addr::new(10, 0, 0, 1)),
+            80,
+            "ada".into(),
+        ),
         b"\x04\x01\x00\x50\x0a\x00\x00\x01ada\x00",
     );
     round_trip(
         ConnectionStatus::Socks4CommandRequest,
-        SocksMessage::Socks4CommandRequest {
-            command_type: SocksCommandType::Bind,
-            address: SocksAddress::Host("abc.test".into()),
-            port: 443,
-            user_id: String::new(),
-        },
+        EntityBuilder::socks4_command_request(
+            SocksCommandType::Bind,
+            SocksAddress::Host("abc.test".into()),
+            443,
+            String::new(),
+        ),
         b"\x04\x02\x01\xbb\x00\x00\x00\x01\x00abc.test\x00",
     );
     round_trip(
         ConnectionStatus::Socks4CommandResponse,
-        SocksMessage::Socks4CommandResponse {
-            status: Socks4ResponseStatus::Success,
-            address: Ipv4Addr::LOCALHOST,
-            port: 1080,
-        },
+        EntityBuilder::socks4_command_response(
+            Socks4ResponseStatus::Success,
+            Ipv4Addr::LOCALHOST,
+            1080,
+        ),
         b"\x00\x5a\x04\x38\x7f\x00\x00\x01",
     );
 }
@@ -86,56 +86,48 @@ fn socks4() {
 fn socks5() {
     round_trip(
         ConnectionStatus::Socks5InitialRequest,
-        SocksMessage::Socks5InitialRequest {
-            methods: vec![Authentication::Missing, Authentication::Password],
-        },
+        EntityBuilder::socks5_initial_request(vec![
+            Authentication::Missing,
+            Authentication::Password,
+        ]),
         b"\x05\x02\x00\x02",
     );
     round_trip(
         ConnectionStatus::Socks5InitialResponse,
-        SocksMessage::Socks5InitialResponse {
-            method: Authentication::Password,
-        },
+        EntityBuilder::socks5_initial_response(Authentication::Password),
         b"\x05\x02",
     );
     round_trip(
         ConnectionStatus::Socks5PasswordAuthRequest,
-        SocksMessage::Socks5PasswordAuthRequest {
-            username: "ada".into(),
-            password: Secret::new("pw".into()),
-        },
+        EntityBuilder::socks5_password_auth_request("ada".into(), "pw".into()),
         b"\x01\x03ada\x02pw",
     );
     round_trip(
         ConnectionStatus::Socks5PasswordAuthResponse,
-        SocksMessage::Socks5PasswordAuthResponse {
-            status: authentication::Status::Failure,
-        },
+        EntityBuilder::socks5_password_auth_response(authentication::Status::Failure),
         b"\x01\xff",
     );
     round_trip(
         ConnectionStatus::Socks5PrivateAuthRequest,
-        SocksMessage::Socks5PrivateAuthRequest {
-            token: Secret::new(vec![1, 2, 3]),
-        },
+        EntityBuilder::socks5_private_auth_request(vec![1, 2, 3]),
         b"\x01\x03\x01\x02\x03",
     );
     round_trip(
         ConnectionStatus::Socks5CommandRequest,
-        SocksMessage::Socks5CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: SocksAddress::Host("abc.test".into()),
-            port: 80,
-        },
+        EntityBuilder::socks5_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Host("abc.test".into()),
+            80,
+        ),
         b"\x05\x01\x00\x03\x08abc.test\x00\x50",
     );
     round_trip(
         ConnectionStatus::Socks5CommandResponse,
-        SocksMessage::Socks5CommandResponse {
-            status: Socks5ResponseStatus::Success,
-            address: SocksAddress::Ipv6(Ipv6Addr::LOCALHOST),
-            port: 1,
-        },
+        EntityBuilder::socks5_command_response(
+            Socks5ResponseStatus::Success,
+            SocksAddress::Ipv6(Ipv6Addr::LOCALHOST),
+            1,
+        ),
         b"\x05\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01",
     );
 }
@@ -149,7 +141,7 @@ fn initial_request() {
     .unwrap()
     .unwrap();
     assert!(
-        matches!(message, SocksMessage::Socks4CommandRequest { .. }),
+        matches!(message, SocksMessage::Socks4CommandRequest(_)),
         "{message:?}"
     );
     let (message, _) = decode(ConnectionStatus::InitialRequest, b"\x05\x01\x00")
@@ -157,9 +149,7 @@ fn initial_request() {
         .unwrap();
     assert_eq!(
         message,
-        SocksMessage::Socks5InitialRequest {
-            methods: vec![Authentication::Missing]
-        }
+        EntityBuilder::socks5_initial_request(vec![Authentication::Missing])
     );
     assert!(matches!(
         decode(ConnectionStatus::InitialRequest, b""),
@@ -176,10 +166,12 @@ fn initial_request() {
 
 #[test]
 fn idn() {
-    let request = |host: &str| SocksMessage::Socks5CommandRequest {
-        command_type: SocksCommandType::Connect,
-        address: SocksAddress::Host(host.into()),
-        port: 80,
+    let request = |host: &str| {
+        EntityBuilder::socks5_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Host(host.into()),
+            80,
+        )
     };
     let mut out = BytesMut::new();
     encode(&request("bücher.example"), &mut out).unwrap();
@@ -209,12 +201,12 @@ fn socks4_port_zero() {
         )
         .is_err()
     );
-    let request = SocksMessage::Socks4CommandRequest {
-        command_type: SocksCommandType::Connect,
-        address: SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
-        port: 0,
-        user_id: String::new(),
-    };
+    let request = EntityBuilder::socks4_command_request(
+        SocksCommandType::Connect,
+        SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+        0,
+        String::new(),
+    );
     assert!(encode(&request, &mut BytesMut::new()).is_err());
 }
 
@@ -230,18 +222,18 @@ fn invalid_input() {
         .is_err()
     );
     let mut out = BytesMut::new();
-    let request = SocksMessage::Socks4CommandRequest {
-        command_type: SocksCommandType::Connect,
-        address: SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
-        port: 1,
-        user_id: "a\0b".into(),
-    };
+    let request = EntityBuilder::socks4_command_request(
+        SocksCommandType::Connect,
+        SocksAddress::Ipv4(Ipv4Addr::LOCALHOST),
+        1,
+        "a\0b".into(),
+    );
     assert!(encode(&request, &mut out).is_err());
-    let request = SocksMessage::Socks5CommandRequest {
-        command_type: SocksCommandType::Connect,
-        address: SocksAddress::Host("a".repeat(256)),
-        port: 1,
-    };
+    let request = EntityBuilder::socks5_command_request(
+        SocksCommandType::Connect,
+        SocksAddress::Host("a".repeat(256)),
+        1,
+    );
     assert!(encode(&request, &mut out).is_err());
 }
 
@@ -264,12 +256,7 @@ fn socks4_request(
     port: u16,
     user_id: &str,
 ) -> SocksMessage {
-    SocksMessage::Socks4CommandRequest {
-        command_type,
-        address,
-        port,
-        user_id: user_id.into(),
-    }
+    EntityBuilder::socks4_command_request(command_type, address, port, user_id.into())
 }
 
 fn socks5_request(
@@ -277,19 +264,11 @@ fn socks5_request(
     address: SocksAddress,
     port: u16,
 ) -> SocksMessage {
-    SocksMessage::Socks5CommandRequest {
-        command_type,
-        address,
-        port,
-    }
+    EntityBuilder::socks5_command_request(command_type, address, port)
 }
 
 fn socks5_response(status: Socks5ResponseStatus, address: SocksAddress, port: u16) -> SocksMessage {
-    SocksMessage::Socks5CommandResponse {
-        status,
-        address,
-        port,
-    }
+    EntityBuilder::socks5_command_response(status, address, port)
 }
 
 fn zero_byte(message: &SocksMessage) {
@@ -315,11 +294,7 @@ fn socks4_command_response_decoder() {
         Socks4ResponseStatus::RejectedOrFailed,
         Socks4ResponseStatus::Success,
     ] {
-        let message = SocksMessage::Socks4CommandResponse {
-            status,
-            address: Ipv4Addr::UNSPECIFIED,
-            port: 0,
-        };
+        let message = EntityBuilder::socks4_command_response(status, Ipv4Addr::UNSPECIFIED, 0);
         assert_eq!(
             decoded(ConnectionStatus::Socks4CommandResponse, &message),
             message
@@ -389,18 +364,16 @@ fn socks4_command_request_decoder() {
 
 #[test]
 fn initial_request_encoding_accepts_max_number_of_auth_methods() {
-    let request = |count| SocksMessage::Socks5InitialRequest {
-        methods: vec![Authentication::Password; count],
-    };
+    let request =
+        |count| EntityBuilder::socks5_initial_request(vec![Authentication::Password; count]);
     assert!(encoded(&request(255)).is_ok());
     invalid_field_length(&request(256));
 }
 
 #[test]
 fn password_auth_request_encoding_checks_the_length() {
-    let request = |username: usize, password: usize| SocksMessage::Socks5PasswordAuthRequest {
-        username: vec![b'a'; username],
-        password: Secret::new(vec![b'a'; password]),
+    let request = |username: usize, password: usize| {
+        EntityBuilder::socks5_password_auth_request(vec![b'a'; username], vec![b'a'; password])
     };
     assert!(encoded(&request(255, 4)).is_ok());
     assert!(encoded(&request(4, 255)).is_ok());
@@ -410,9 +383,7 @@ fn password_auth_request_encoding_checks_the_length() {
 
 #[test]
 fn private_auth_request_encoding_checks_the_length() {
-    let request = |length| SocksMessage::Socks5PrivateAuthRequest {
-        token: Secret::new(vec![0; length]),
-    };
+    let request = |length| EntityBuilder::socks5_private_auth_request(vec![0; length]);
     assert!(encoded(&request(255)).is_ok());
     invalid_field_length(&request(256));
 }
@@ -455,9 +426,10 @@ fn unpacking_does_not_fail_the_decoding() {
     assert_eq!(length, 4);
     assert_eq!(
         message,
-        SocksMessage::Socks5InitialRequest {
-            methods: vec![Authentication::Missing, Authentication::Gssapi]
-        }
+        EntityBuilder::socks5_initial_request(vec![
+            Authentication::Missing,
+            Authentication::Gssapi
+        ])
     );
 }
 
@@ -580,10 +552,8 @@ fn command_response_decoder_including_host() {
 
 #[test]
 fn password_auth_request_decoder() {
-    let message = SocksMessage::Socks5PasswordAuthRequest {
-        username: "testUsername".into(),
-        password: Secret::new("testPassword".into()),
-    };
+    let message =
+        EntityBuilder::socks5_password_auth_request("testUsername".into(), "testPassword".into());
     assert_eq!(
         decoded(ConnectionStatus::Socks5PasswordAuthRequest, &message),
         message
@@ -596,7 +566,7 @@ fn password_auth_response_decoder() {
         authentication::Status::Success,
         authentication::Status::Failure,
     ] {
-        let message = SocksMessage::Socks5PasswordAuthResponse { status };
+        let message = EntityBuilder::socks5_password_auth_response(status);
         assert_eq!(
             decoded(ConnectionStatus::Socks5PasswordAuthResponse, &message),
             message
@@ -612,9 +582,7 @@ fn private_auth_request_decoder_keeps_the_remaining_bytes() {
         .unwrap();
     assert_eq!(
         message,
-        SocksMessage::Socks5PrivateAuthRequest {
-            token: Secret::new(vec![1, 2, 3, 4])
-        }
+        EntityBuilder::socks5_private_auth_request(vec![1, 2, 3, 4])
     );
     assert_eq!(&bytes[length..], b"GET");
 }
@@ -748,7 +716,7 @@ fn command_request_port_range() {
         .unwrap()
         .unwrap();
         assert!(
-            matches!(decoded, SocksMessage::Socks5CommandRequest { port: decoded, .. } if decoded == port)
+            matches!(decoded, SocksMessage::Socks5CommandRequest(request) if request.port() == port)
         );
     }
 }
@@ -810,9 +778,7 @@ fn idn_is_converted_for_a_host_request() {
 #[test]
 fn initial_request_methods() {
     // None is written, nor read
-    let none = SocksMessage::Socks5InitialRequest {
-        methods: Vec::new(),
-    };
+    let none = EntityBuilder::socks5_initial_request(Vec::new());
     assert!(encoded(&none).is_err());
     match decode(ConnectionStatus::Socks5InitialRequest, b"\x05\x00") {
         Err(error) => assert!(
@@ -831,9 +797,7 @@ fn initial_request_methods() {
         assert_eq!(length, bytes.len());
         assert_eq!(
             message,
-            SocksMessage::Socks5InitialRequest {
-                methods: vec![Authentication::Missing; count]
-            }
+            EntityBuilder::socks5_initial_request(vec![Authentication::Missing; count])
         );
     }
     assert!(matches!(
@@ -845,9 +809,8 @@ fn initial_request_methods() {
 // RFC 1929 allows any bytes, from 1 to 255 of them
 #[test]
 fn password_auth_request_bytes() {
-    let request = |username: &[u8], password: &[u8]| SocksMessage::Socks5PasswordAuthRequest {
-        username: username.to_vec(),
-        password: Secret::new(password.to_vec()),
+    let request = |username: &[u8], password: &[u8]| {
+        EntityBuilder::socks5_password_auth_request(username.to_vec(), password.to_vec())
     };
     let any = request("παράδειγμα".as_bytes(), &[0x00, 0xff]);
     assert_eq!(
@@ -874,10 +837,7 @@ fn password_auth_request_bytes() {
 #[test]
 fn long_fields_decode() {
     let long = vec![b'a'; 255];
-    let request = SocksMessage::Socks5PasswordAuthRequest {
-        username: long.clone(),
-        password: Secret::new(long.clone()),
-    };
+    let request = EntityBuilder::socks5_password_auth_request(long.clone(), long.clone());
     assert_eq!(
         decoded(ConnectionStatus::Socks5PasswordAuthRequest, &request),
         request
@@ -898,9 +858,8 @@ fn long_fields_decode() {
 // RFC 1961: an abort has no length and no token
 #[test]
 fn gssapi_messages() {
-    let message = |message_type, token: &[u8]| SocksMessage::Socks5GssapiMessage {
-        message_type,
-        token: token.to_vec(),
+    let message = |message_type, token: &[u8]| {
+        EntityBuilder::socks5_gssapi_message(message_type, token.to_vec())
     };
     round_trip(
         ConnectionStatus::Socks5GssapiMessage,
