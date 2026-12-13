@@ -17,14 +17,15 @@
 use std::fmt;
 
 /// The type of a command request. SOCKS4a has only `CONNECT` and `BIND`.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SocksCommandType {
     /// Asks the server to connect to the destination.
-    Connect,
+    Connect = 0x01,
     /// Asks the server to wait for a connection from the destination.
-    Bind,
+    Bind = 0x02,
     /// Asks the server to forward UDP datagrams.
-    UdpAssociate,
+    UdpAssociate = 0x03,
     /// A type that is not defined by the protocol, with its code.
     Unknown(u8),
 }

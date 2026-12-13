@@ -19,20 +19,21 @@
 use std::fmt;
 
 /// The authentication method of SOCKS5.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Authentication {
     /// No authentication is required.
-    Missing,
+    Missing = 0x00,
     /// GSS-API authentication, as defined in [RFC 1961](https://www.rfc-editor.org/rfc/rfc1961).
-    Gssapi,
+    Gssapi = 0x01,
     /// Username-password authentication, as defined in [RFC 1929](https://www.rfc-editor.org/rfc/rfc1929).
-    Password,
+    Password = 0x02,
     /// Indicates that the server does not accept any authentication methods the client proposed.
-    Unaccepted,
+    Unaccepted = 0xFF,
     /// A private authentication method, with its code in `0x80` to `0xFE`.
-    Private(u8),
+    Private(u8) = 0x80,
     /// A method that is not defined by the protocol, with its code.
-    Unknown(u8),
+    Unknown(u8) = 0x03,
 }
 
 impl Authentication {
@@ -80,14 +81,15 @@ impl fmt::Display for Authentication {
 }
 
 /// The status of a SOCKS5 password or private authentication response.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
     /// The authentication succeeded.
-    Success,
+    Success = 0x00,
     /// The authentication failed.
-    Failure,
+    Failure = 0xFF,
     /// A status that is not defined by the protocol, with its code.
-    Unknown(u8),
+    Unknown(u8) = 0x01,
 }
 
 impl Status {

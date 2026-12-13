@@ -17,26 +17,27 @@
 use std::fmt;
 
 /// The status of a SOCKS5 response.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Socks5ResponseStatus {
     /// The request was granted.
-    Success,
+    Success = 0x00,
     /// General failure of the server.
-    Failure,
+    Failure = 0x01,
     /// The connection is not allowed by the rules of the server.
-    Forbidden,
+    Forbidden = 0x02,
     /// The network is unreachable.
-    NetworkUnreachable,
+    NetworkUnreachable = 0x03,
     /// The host is unreachable.
-    HostUnreachable,
+    HostUnreachable = 0x04,
     /// The connection was refused by the destination.
-    ConnectionRefused,
+    ConnectionRefused = 0x05,
     /// The TTL expired.
-    TtlExpired,
+    TtlExpired = 0x06,
     /// The command type is not supported.
-    CommandUnsupported,
+    CommandUnsupported = 0x07,
     /// The address type is not supported.
-    AddressUnsupported,
+    AddressUnsupported = 0x08,
     /// A status that is not defined by the protocol, with its code.
     Unknown(u8),
 }
