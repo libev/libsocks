@@ -44,7 +44,7 @@ impl Socks4SendHandler {
         Self {
             client: SocketClient::new(
                 Socks4ConnectNode::default(),
-                Destination::resolved(destination.into()),
+                Destination::new(destination.into()),
             ),
         }
     }
@@ -218,7 +218,7 @@ mod tests {
             ),
             ("socks4", "none", None)
         );
-        let destination = Destination::resolved(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80).into());
+        let destination = Destination::new(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 80).into());
         let mut node = handler.client.node().clone();
         let request = SocksMessage::Socks4CommandRequest {
             command_type: SocksCommandType::Connect,
