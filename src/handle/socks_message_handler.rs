@@ -67,6 +67,7 @@ impl SocksMessageHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entities::EntityBuilder;
     use crate::interactions::Authentication;
 
     #[test]
@@ -78,9 +79,10 @@ mod tests {
             Ok(None)
         );
         handler.receive(BytesMut::from(&b"\x02GET"[..]));
-        let request = SocksMessage::Socks5InitialRequest {
-            methods: vec![Authentication::Missing, Authentication::Password],
-        };
+        let request = EntityBuilder::socks5_initial_request(vec![
+            Authentication::Missing,
+            Authentication::Password,
+        ]);
         assert_eq!(
             handler.decode(ConnectionStatus::Socks5InitialRequest),
             Ok(Some(request))

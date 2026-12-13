@@ -230,22 +230,20 @@ impl<N: ConnectNode> SocketClient<N> {
         let mut next = Some(message);
         while let Some(message) = next.take() {
             self.expected = match &message {
-                SocksMessage::Socks4CommandRequest { .. } => {
+                SocksMessage::Socks4CommandRequest(_) => {
                     Some(ConnectionStatus::Socks4CommandResponse)
                 }
-                SocksMessage::Socks5InitialRequest { .. } => {
+                SocksMessage::Socks5InitialRequest(_) => {
                     Some(ConnectionStatus::Socks5InitialResponse)
                 }
-                SocksMessage::Socks5PasswordAuthRequest { .. } => {
+                SocksMessage::Socks5PasswordAuthRequest(_) => {
                     Some(ConnectionStatus::Socks5PasswordAuthResponse)
                 }
-                SocksMessage::Socks5PrivateAuthRequest { .. } => {
+                SocksMessage::Socks5PrivateAuthRequest(_) => {
                     Some(ConnectionStatus::Socks5PrivateAuthResponse)
                 }
-                SocksMessage::Socks5GssapiMessage { .. } => {
-                    Some(ConnectionStatus::Socks5GssapiMessage)
-                }
-                SocksMessage::Socks5CommandRequest { .. } => {
+                SocksMessage::Socks5GssapiMessage(_) => Some(ConnectionStatus::Socks5GssapiMessage),
+                SocksMessage::Socks5CommandRequest(_) => {
                     Some(ConnectionStatus::Socks5CommandResponse)
                 }
                 _ => None,

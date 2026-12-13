@@ -35,47 +35,35 @@ pub fn handle(message: &SocksMessage) -> io::Result<BytesMut> {
 
 fn handle_internally(message: &SocksMessage, mut out: BytesMut) -> io::Result<BytesMut> {
     match message {
-        SocksMessage::Socks4CommandRequest {
-            command_type,
-            address,
-            port,
-            user_id,
-        } => socks4_command_request(&mut out, *command_type, address, *port, user_id),
-        SocksMessage::Socks4CommandResponse {
-            status,
-            address,
-            port,
-        } => socks4_command_response(&mut out, *status, *address, *port),
-        SocksMessage::Socks5InitialRequest { methods } => socks5_initial_request(&mut out, methods),
-        SocksMessage::Socks5InitialResponse { method } => {
-            socks5_initial_response(&mut out, *method)
+        SocksMessage::Socks4CommandRequest(m) => {
+            socks4_command_request(&mut out, m.command_type, &m.address, m.port, &m.user_id)
         }
-        SocksMessage::Socks5PasswordAuthRequest { username, password } => {
-            socks5_password_auth_request(&mut out, username, password.value())
+        SocksMessage::Socks4CommandResponse(m) => {
+            socks4_command_response(&mut out, m.status, m.address, m.port)
         }
-        SocksMessage::Socks5PasswordAuthResponse { status } => {
-            socks5_password_auth_response(&mut out, *status)
+        SocksMessage::Socks5InitialRequest(m) => socks5_initial_request(&mut out, &m.methods),
+        SocksMessage::Socks5InitialResponse(m) => socks5_initial_response(&mut out, m.method),
+        SocksMessage::Socks5PasswordAuthRequest(m) => {
+            socks5_password_auth_request(&mut out, &m.username, m.password.value())
         }
-        SocksMessage::Socks5PrivateAuthRequest { token } => {
-            socks5_private_auth_request(&mut out, token.value())
+        SocksMessage::Socks5PasswordAuthResponse(m) => {
+            socks5_password_auth_response(&mut out, m.status)
         }
-        SocksMessage::Socks5PrivateAuthResponse { status } => {
-            socks5_private_auth_response(&mut out, *status)
+        SocksMessage::Socks5PrivateAuthRequest(m) => {
+            socks5_private_auth_request(&mut out, m.token.value())
         }
-        SocksMessage::Socks5GssapiMessage {
-            message_type,
-            token,
-        } => socks5_gssapi_message(&mut out, *message_type, token),
-        SocksMessage::Socks5CommandRequest {
-            command_type,
-            address,
-            port,
-        } => socks5_command_request(&mut out, *command_type, address, *port),
-        SocksMessage::Socks5CommandResponse {
-            status,
-            address,
-            port,
-        } => socks5_command_response(&mut out, *status, address, *port),
+        SocksMessage::Socks5PrivateAuthResponse(m) => {
+            socks5_private_auth_response(&mut out, m.status)
+        }
+        SocksMessage::Socks5GssapiMessage(m) => {
+            socks5_gssapi_message(&mut out, m.message_type, &m.token)
+        }
+        SocksMessage::Socks5CommandRequest(m) => {
+            socks5_command_request(&mut out, m.command_type, &m.address, m.port)
+        }
+        SocksMessage::Socks5CommandResponse(m) => {
+            socks5_command_response(&mut out, m.status, &m.address, m.port)
+        }
     }?;
     Ok(out)
 }

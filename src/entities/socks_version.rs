@@ -59,7 +59,8 @@ impl fmt::Display for SocksVersion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::requests::{ConnectionStatus, Socks4ResponseStatus, SocksMessage};
+    use crate::entities::EntityBuilder;
+    use crate::requests::{ConnectionStatus, Socks4ResponseStatus};
     use std::net::Ipv4Addr;
 
     #[test]
@@ -69,13 +70,13 @@ mod tests {
         assert_eq!(SocksVersion::from_code(0), SocksVersion::Unknown);
         assert_eq!(SocksVersion::Unknown.code(), 0xFF);
         assert_eq!(SocksVersion::Socks4a.to_string(), "SOCKS4a");
-        let request = SocksMessage::Socks5InitialRequest { methods: vec![] };
+        let request = EntityBuilder::socks5_initial_request(vec![]);
         assert_eq!(request.version(), SocksVersion::Socks5);
-        let response = SocksMessage::Socks4CommandResponse {
-            status: Socks4ResponseStatus::Success,
-            address: Ipv4Addr::UNSPECIFIED,
-            port: 0,
-        };
+        let response = EntityBuilder::socks4_command_response(
+            Socks4ResponseStatus::Success,
+            Ipv4Addr::UNSPECIFIED,
+            0,
+        );
         assert_eq!(response.version(), SocksVersion::Socks4a);
         assert_eq!(
             ConnectionStatus::Socks4CommandResponse.version(),

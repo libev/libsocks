@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-use crate::entities::{Destination, SocksAddress};
+use crate::entities::{Destination, EntityBuilder, SocksAddress};
 use crate::requests::wrapper::Wrapper;
-use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus, SocksMessage};
+use crate::requests::{Socks4ResponseStatus, Socks5ResponseStatus};
 use crate::utils::config::SocketConfig;
 use bytes::BytesMut;
 use libev::DefaultSocketManagerBuilder;
@@ -301,21 +301,17 @@ pub(crate) fn reply(
         } else {
             Socks4ResponseStatus::RejectedOrFailed
         };
-        SocksMessage::Socks4CommandResponse {
-            status,
-            address: Ipv4Addr::UNSPECIFIED,
-            port: 0,
-        }
+        EntityBuilder::socks4_command_response(status, Ipv4Addr::UNSPECIFIED, 0)
     } else {
         match &result {
-            Ok(bound) => SocksMessage::Socks5CommandResponse {
-                status: Socks5ResponseStatus::Success,
-                address: match bound.ip() {
+            Ok(bound) => EntityBuilder::socks5_command_response(
+                Socks5ResponseStatus::Success,
+                match bound.ip() {
                     IpAddr::V4(ip) => SocksAddress::Ipv4(ip),
                     IpAddr::V6(ip) => SocksAddress::Ipv6(ip),
                 },
-                port: bound.port(),
-            },
+                bound.port(),
+            ),
             Err(error) => {
                 let status = match error.kind() {
                     io::ErrorKind::PermissionDenied => Socks5ResponseStatus::Forbidden,
@@ -325,11 +321,11 @@ pub(crate) fn reply(
                     _ => Socks5ResponseStatus::Failure,
                 };
                 // The client does not read the address of a failure
-                SocksMessage::Socks5CommandResponse {
+                EntityBuilder::socks5_command_response(
                     status,
-                    address: SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED),
-                    port: 0,
-                }
+                    SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED),
+                    0,
+                )
             }
         }
     };

@@ -16,10 +16,12 @@
 
 mod address_type;
 mod destination;
+mod entity_builder;
 mod socks_address;
 mod socks_version;
 
 pub use address_type::AddressType;
 pub use destination::Destination;
+pub use entity_builder::EntityBuilder;
 pub use socks_address::SocksAddress;
 pub use socks_version::SocksVersion;

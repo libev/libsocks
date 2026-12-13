@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-use crate::entities::Destination;
+use crate::entities::{Destination, EntityBuilder};
 use crate::interactions::ConnectNode;
-use crate::interactions::{
-    Authentication, PrivacyLevel, Secret, SecurityContext, authentication, gssapi,
-};
+use crate::interactions::{Authentication, PrivacyLevel, SecurityContext, authentication, gssapi};
 use crate::requests::socket_client::{Channel, SocketClient};
 use crate::requests::wrapper::{ContextFactory, SharedContext, Wrapper};
 use crate::requests::{Socks5ResponseStatus, SocksCommandType, SocksMessage};
@@ -266,11 +264,11 @@ impl Socks5ConnectNode {
     }
 
     fn connect_request(destination: &Destination) -> Option<SocksMessage> {
-        Some(SocksMessage::Socks5CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: destination.address.clone(),
-            port: destination.port,
-        })
+        Some(EntityBuilder::socks5_command_request(
+            SocksCommandType::Connect,
+            destination.address.clone(),
+            destination.port,
+        ))
     }
 }
 
@@ -297,7 +295,7 @@ impl ConnectNode for Socks5ConnectNode {
             Authentication::Missing => vec![Authentication::Missing],
             method => vec![Authentication::Missing, method],
         };
-        SocksMessage::Socks5InitialRequest { methods }
+        EntityBuilder::socks5_initial_request(methods)
     }
 
     fn handle_response(
@@ -306,20 +304,21 @@ impl ConnectNode for Socks5ConnectNode {
         response: SocksMessage,
     ) -> Result<Option<SocksMessage>, String> {
         match response {
-            SocksMessage::Socks5InitialResponse { method } => {
-                initial_response(self, method, destination)
+            SocksMessage::Socks5InitialResponse(response) => {
+                initial_response(self, response.method, destination)
             }
-            SocksMessage::Socks5PasswordAuthResponse { status } => {
-                auth_response(status, destination)
+            SocksMessage::Socks5PasswordAuthResponse(response) => {
+                auth_response(response.status, destination)
             }
-            SocksMessage::Socks5PrivateAuthResponse { status } => {
-                auth_response(status, destination)
+            SocksMessage::Socks5PrivateAuthResponse(response) => {
+                auth_response(response.status, destination)
             }
-            SocksMessage::Socks5GssapiMessage {
-                message_type,
-                token,
-            } => handle_gssapi_message(self, destination, message_type, &token),
-            SocksMessage::Socks5CommandResponse { status, .. } => command_response(self, status),
+            SocksMessage::Socks5GssapiMessage(message) => {
+                handle_gssapi_message(self, destination, message.message_type, &message.token)
+            }
+            SocksMessage::Socks5CommandResponse(response) => {
+                command_response(self, response.status)
+            }
             message => Err(format!("unexpected message: {message:?}")),
         }
     }
@@ -347,17 +346,12 @@ fn initial_response(
     }
     // The server may only choose one of the methods that were sent
     match (&node.credentials, &node.token, &node.gssapi) {
-        (Some((username, password)), _, _) if method == Authentication::Password => {
-            Ok(Some(SocksMessage::Socks5PasswordAuthRequest {
-                username: username.clone(),
-                password: Secret::new(password.clone()),
-            }))
-        }
-        (_, Some((private, token)), _) if method == *private => {
-            Ok(Some(SocksMessage::Socks5PrivateAuthRequest {
-                token: Secret::new(token.clone()),
-            }))
-        }
+        (Some((username, password)), _, _) if method == Authentication::Password => Ok(Some(
+            EntityBuilder::socks5_password_auth_request(username.clone(), password.clone()),
+        )),
+        (_, Some((private, token)), _) if method == *private => Ok(Some(
+            EntityBuilder::socks5_private_auth_request(token.clone()),
+        )),
         (_, _, Some(settings)) if method == Authentication::Gssapi => {
             let context = (settings.context)()
                 .map_err(|error| format!("failed to create the GSS-API context: {error}"))?;
@@ -397,10 +391,10 @@ fn process_token(
     match (output, protection) {
         (token, protection) if !token.is_empty() => {
             node.next_packet = protection;
-            Ok(Some(SocksMessage::Socks5GssapiMessage {
-                message_type: gssapi::MessageType::Authentication,
+            Ok(Some(EntityBuilder::socks5_gssapi_message(
+                gssapi::MessageType::Authentication,
                 token,
-            }))
+            )))
         }
         (_, Some(protection)) => Ok(Some(protection)),
         (_, None) => Err(String::from("the GSS-API context does not provide a token")),
@@ -476,23 +470,19 @@ mod tests {
     }
 
     fn connect_request() -> Option<SocksMessage> {
-        Some(SocksMessage::Socks5CommandRequest {
-            command_type: SocksCommandType::Connect,
-            address: SocksAddress::Host(String::from("example.com")),
-            port: 80,
-        })
+        Some(EntityBuilder::socks5_command_request(
+            SocksCommandType::Connect,
+            SocksAddress::Host(String::from("example.com")),
+            80,
+        ))
     }
 
     fn initial(method: Authentication) -> SocksMessage {
-        SocksMessage::Socks5InitialResponse { method }
+        EntityBuilder::socks5_initial_response(method)
     }
 
     fn command(status: Socks5ResponseStatus) -> SocksMessage {
-        SocksMessage::Socks5CommandResponse {
-            status,
-            address: SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED),
-            port: 0,
-        }
+        EntityBuilder::socks5_command_response(status, SocksAddress::Ipv4(Ipv4Addr::UNSPECIFIED), 0)
     }
 
     #[test]
@@ -506,9 +496,7 @@ mod tests {
         let mut node = handler.client.node().clone();
         assert_eq!(
             node.run(&destination()),
-            SocksMessage::Socks5InitialRequest {
-                methods: vec![Authentication::Missing]
-            }
+            EntityBuilder::socks5_initial_request(vec![Authentication::Missing])
         );
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Missing)),
@@ -571,14 +559,12 @@ mod tests {
         let mut node = handler.client.node().clone();
         assert_eq!(
             node.run(&destination()),
-            SocksMessage::Socks5InitialRequest {
-                methods: vec![Authentication::Missing, Authentication::Password]
-            }
+            EntityBuilder::socks5_initial_request(vec![
+                Authentication::Missing,
+                Authentication::Password
+            ])
         );
-        let request = SocksMessage::Socks5PasswordAuthRequest {
-            username: b"ada".to_vec(),
-            password: Secret::new(b"pw".to_vec()),
-        };
+        let request = EntityBuilder::socks5_password_auth_request(b"ada".to_vec(), b"pw".to_vec());
         assert_eq!(
             node.handle_response(&destination(), initial(Authentication::Password)),
             Ok(Some(request))
@@ -593,16 +579,12 @@ mod tests {
             node.handle_response(&destination(), initial(Authentication::Missing)),
             Ok(connect_request())
         );
-        let success = SocksMessage::Socks5PasswordAuthResponse {
-            status: authentication::Status::Success,
-        };
+        let success = EntityBuilder::socks5_password_auth_response(authentication::Status::Success);
         assert_eq!(
             node.handle_response(&destination(), success),
             Ok(connect_request())
         );
-        let failure = SocksMessage::Socks5PasswordAuthResponse {
-            status: authentication::Status::Failure,
-        };
+        let failure = EntityBuilder::socks5_password_auth_response(authentication::Status::Failure);
         assert_eq!(
             node.handle_response(&destination(), failure).unwrap_err(),
             "status: FAILURE(255)"
@@ -649,13 +631,9 @@ mod tests {
         let mut node = handler.client.node().clone();
         assert_eq!(
             node.run(&destination()),
-            SocksMessage::Socks5InitialRequest {
-                methods: vec![Authentication::Missing, method]
-            }
+            EntityBuilder::socks5_initial_request(vec![Authentication::Missing, method])
         );
-        let request = SocksMessage::Socks5PrivateAuthRequest {
-            token: Secret::new(vec![1, 2]),
-        };
+        let request = EntityBuilder::socks5_private_auth_request(vec![1, 2]);
         assert_eq!(
             node.handle_response(&destination(), initial(method)),
             Ok(Some(request))
@@ -665,9 +643,7 @@ mod tests {
             .handle_response(&destination(), initial(Authentication::Private(0x81)))
             .unwrap_err();
         assert_eq!(error, "unexpected authentication method: PRIVATE_129(129)");
-        let failure = SocksMessage::Socks5PrivateAuthResponse {
-            status: authentication::Status::Failure,
-        };
+        let failure = EntityBuilder::socks5_private_auth_response(authentication::Status::Failure);
         assert_eq!(
             node.handle_response(&destination(), failure).unwrap_err(),
             "status: FAILURE(255)"
@@ -706,9 +682,7 @@ mod tests {
     #[test]
     fn unexpected_message() {
         let handler = Socks5SendHandler::host("example.com", 80).unwrap();
-        let request = SocksMessage::Socks5InitialRequest {
-            methods: vec![Authentication::Missing],
-        };
+        let request = EntityBuilder::socks5_initial_request(vec![Authentication::Missing]);
         let error = handler
             .client
             .node()
