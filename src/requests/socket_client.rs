@@ -22,6 +22,7 @@ use crate::interactions::ConnectNode;
 use crate::requests::wrapper::Wrapper;
 use crate::requests::{ConnectionStatus, SocksMessage};
 use bytes::BytesMut;
+use libev::ManagerBase;
 use libev::entities::channel::middleman::BufferedChannel;
 use libev::requests::sockactions::SocketAction;
 use std::io;
@@ -112,7 +113,7 @@ impl<N: ConnectNode> SocketClient<N> {
                 }
             };
             channel
-                .socket_manager()
+                .manager()
                 .worker_pool()
                 .provide()
                 .schedule(self.timeout, timer)

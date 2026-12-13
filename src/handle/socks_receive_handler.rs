@@ -28,6 +28,7 @@ use crate::requests::{
 };
 use crate::utils::config::SocketConfig;
 use bytes::BytesMut;
+use libev::ManagerBase;
 use libev::entities::channel::middleman::BufferedChannel;
 use libev::hooks::{EventListener, ListenerAdapter};
 use libev::utils::concurrent::enqueue;
@@ -224,7 +225,7 @@ impl SocksReceiveHandler {
 
     fn connect(&self, channel: &Channel, destination: Destination, socks4: bool) {
         let client = channel.thread_channel().clone();
-        let pool = channel.socket_manager().socket_pool().clone();
+        let pool = channel.manager().socket_pool().clone();
         let wrapper = self.wrapper.clone();
         let connection = SocketConnection {
             client: client.clone(),

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use libev::DefaultSocketManagerBuilder;
+use libev::{DefaultSocketManagerBuilder, ManagerBase};
 use libev_socks::handle::SocksReceiveHandler;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;

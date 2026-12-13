@@ -19,7 +19,7 @@ use libev::entities::channel::middleman::BufferedChannel;
 use libev::events::GenericEvent;
 use libev::hooks::{EventListener, ListenerAdapter};
 use libev::requests::sockactions::SocketAction;
-use libev::{DefaultSocketManagerBuilder, SocketManager};
+use libev::{DefaultSocketManagerBuilder, ManagerBase, SocketManager};
 use libev_socks::events::{ErrorEvent, ReadyEvent};
 use libev_socks::handle::*;
 use libev_socks::interactions::*;
