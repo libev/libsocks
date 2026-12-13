@@ -15,10 +15,10 @@
  */
 
 use bytes::BytesMut;
-use libev::DefaultSocketManagerBuilder;
 use libev::entities::channel::middleman::BufferedChannel;
 use libev::events::GenericEvent;
 use libev::hooks::{EventListener, ListenerAdapter};
+use libev::{DefaultSocketManagerBuilder, ManagerBase};
 use libev_socks::events::{ErrorEvent, ReadyEvent};
 use libev_socks::handle::Socks5SendHandler;
 use std::sync::mpsc::{self, Sender};
