@@ -24,8 +24,8 @@ pub enum SocksVersion {
     Socks4a = 4,
     /// SOCKS protocol version 5.
     Socks5 = 5,
-    /// Unknown protocol version.
-    Unknown = 0xFF,
+    /// Unknown protocol version, with its code.
+    Unknown(u8) = 0x00,
 }
 
 impl SocksVersion {
@@ -35,24 +35,27 @@ impl SocksVersion {
         match code {
             4 => Self::Socks4a,
             5 => Self::Socks5,
-            _ => Self::Unknown,
+            _ => Self::Unknown(code),
         }
     }
 
-    /// Returns the value of the version field, as defined in the protocol specification. `0xFF` for
-    /// [`Unknown`](Self::Unknown).
+    /// Returns the value of the version field, as defined in the protocol specification.
     pub fn code(self) -> u8 {
-        self as u8
+        match self {
+            Self::Socks4a => 4,
+            Self::Socks5 => 5,
+            Self::Unknown(code) => code,
+        }
     }
 }
 
 impl fmt::Display for SocksVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Socks4a => "SOCKS4a",
-            Self::Socks5 => "SOCKS5",
-            Self::Unknown => "UNKNOWN",
-        })
+        match self {
+            Self::Socks4a => f.write_str("SOCKS4a"),
+            Self::Socks5 => f.write_str("SOCKS5"),
+            Self::Unknown(code) => write!(f, "UNKNOWN({code})"),
+        }
     }
 }
 
@@ -67,8 +70,9 @@ mod tests {
     fn version() {
         assert_eq!(SocksVersion::from_code(4), SocksVersion::Socks4a);
         assert_eq!(SocksVersion::from_code(5), SocksVersion::Socks5);
-        assert_eq!(SocksVersion::from_code(0), SocksVersion::Unknown);
-        assert_eq!(SocksVersion::Unknown.code(), 0xFF);
+        assert_eq!(SocksVersion::from_code(0), SocksVersion::Unknown(0));
+        assert_eq!(SocksVersion::Unknown(0x42).code(), 0x42);
+        assert_eq!(SocksVersion::Unknown(0x42).to_string(), "UNKNOWN(66)");
         assert_eq!(SocksVersion::Socks4a.to_string(), "SOCKS4a");
         let request = EntityBuilder::socks5_initial_request(vec![]);
         assert_eq!(request.version(), SocksVersion::Socks5);
@@ -84,7 +88,7 @@ mod tests {
         );
         assert_eq!(
             ConnectionStatus::InitialRequest.version(),
-            SocksVersion::Unknown
+            SocksVersion::Unknown(0xFF)
         );
     }
 }
