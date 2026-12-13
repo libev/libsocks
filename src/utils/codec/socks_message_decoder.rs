@@ -88,9 +88,9 @@ fn initial_request(input: &mut &[u8]) -> Result<SocksMessage, ReadError> {
         None => Err(ReadError::Incomplete),
         Some(SocksVersion::Socks4a) => socks4_command_request(input),
         Some(SocksVersion::Socks5) => socks5_initial_request(input),
-        Some(SocksVersion::Unknown) => Err(DecoderError::UnsupportedVersion {
+        Some(SocksVersion::Unknown(version)) => Err(DecoderError::UnsupportedVersion {
             name: "protocol",
-            version: input[0],
+            version,
         }
         .into()),
     }

@@ -48,12 +48,12 @@ pub enum ConnectionStatus {
 }
 
 impl ConnectionStatus {
-    /// Returns the protocol version of the expected message, [`SocksVersion::Unknown`] for
+    /// Returns the protocol version of the expected message, [`SocksVersion::Unknown`] with the code `0xFF` for
     /// [`InitialRequest`](Self::InitialRequest).
     pub fn version(self) -> SocksVersion {
         match self {
             Self::Socks4CommandRequest | Self::Socks4CommandResponse => SocksVersion::Socks4a,
-            Self::InitialRequest => SocksVersion::Unknown,
+            Self::InitialRequest => SocksVersion::Unknown(0xFF),
             _ => SocksVersion::Socks5,
         }
     }
