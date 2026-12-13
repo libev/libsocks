@@ -46,7 +46,7 @@ impl EventListener<BytesMut, BytesMut> for HttpRequestExample {
                 "Connected to {} with {} through {:?}",
                 event.destination(),
                 event.version(),
-                event.endpoint()
+                event.remote_address()
             );
         } else if let Some(event) = event.downcast_mut::<ErrorEvent>() {
             // Fired instead of on_ready, the channel is closed right after it

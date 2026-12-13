@@ -24,7 +24,7 @@ use std::net::SocketAddr;
 pub struct ReadyEvent {
     version: &'static str,
     authentication: &'static str,
-    endpoint: Option<SocketAddr>,
+    remote_address: Option<SocketAddr>,
     destination: Destination,
 }
 
@@ -32,13 +32,13 @@ impl ReadyEvent {
     pub(crate) fn new(
         version: &'static str,
         authentication: &'static str,
-        endpoint: Option<SocketAddr>,
+        remote_address: Option<SocketAddr>,
         destination: Destination,
     ) -> Self {
         Self {
             version,
             authentication,
-            endpoint,
+            remote_address,
             destination,
         }
     }
@@ -54,8 +54,8 @@ impl ReadyEvent {
     }
 
     /// Returns the address of the server.
-    pub fn endpoint(&self) -> Option<SocketAddr> {
-        self.endpoint
+    pub fn remote_address(&self) -> Option<SocketAddr> {
+        self.remote_address
     }
 
     /// Returns the address of the destination.
