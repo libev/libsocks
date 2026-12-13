@@ -40,7 +40,7 @@ impl Destination {
         self.port
     }
 
-    pub(crate) fn resolved(address: SocketAddr) -> Self {
+    pub(crate) fn new(address: SocketAddr) -> Self {
         Self {
             address: address.ip().into(),
             port: address.port(),
@@ -86,8 +86,7 @@ mod tests {
 
     #[test]
     fn display() {
-        let destination =
-            |address: &str| Destination::resolved(address.parse().unwrap()).to_string();
+        let destination = |address: &str| Destination::new(address.parse().unwrap()).to_string();
         assert_eq!(destination("10.0.0.1:80"), "10.0.0.1:80");
         assert_eq!(destination("[::1]:80"), "[::1]:80");
         assert_eq!(

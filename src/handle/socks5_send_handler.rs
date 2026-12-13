@@ -48,10 +48,7 @@ impl Socks5SendHandler {
     /// Creates a handler that connects to the specified address.
     pub fn new(destination: SocketAddr) -> Self {
         Self {
-            client: SocketClient::new(
-                Socks5ConnectNode::default(),
-                Destination::resolved(destination),
-            ),
+            client: SocketClient::new(Socks5ConnectNode::default(), Destination::new(destination)),
         }
     }
 
