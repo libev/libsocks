@@ -26,7 +26,7 @@ pub struct Secret<T: Zeroize> {
 
 impl<T: Zeroize> Secret<T> {
     /// Creates a new instance that holds the specified value.
-    pub fn new(value: T) -> Self {
+    pub(crate) fn new(value: T) -> Self {
         Self {
             value: SecretBox::new(Box::new(value)),
         }
